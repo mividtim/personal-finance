@@ -12,6 +12,14 @@
     ''
   ].join('\r\n')
 
+  const walkthroughSample = [
+    header.join(','),
+    '2034-02-27,Cedar Checking,Demo reimbursement,+325.00',
+    '2034-02-28,Cedar Checking,Demo groceries,-105.50',
+    '2034-03-01,Cedar Checking,Demo transit pass,-44.50',
+    ''
+  ].join('\r\n')
+
   function readRecords(text) {
     const records = []
     let cells = []
@@ -114,6 +122,7 @@
 
   const input = document.querySelector('#file')
   const sampleButton = document.querySelector('#sample')
+  const walkthroughButton = document.querySelector('#walkthrough-sample')
   const download = document.querySelector('#download')
   const result = document.querySelector('#result')
   const errorList = document.querySelector('#errors')
@@ -238,10 +247,13 @@
     renderReconciliation()
   }
 
-  sampleButton.addEventListener('click', () => {
+  function showSample(text) {
     selection += 1
-    render(preview(sample))
-  })
+    render(preview(text))
+  }
+
+  sampleButton.addEventListener('click', () => showSample(sample))
+  walkthroughButton.addEventListener('click', () => showSample(walkthroughSample))
 
   input.addEventListener('change', async () => {
     const file = input.files[0]
@@ -267,4 +279,5 @@
   download.hidden = false
   input.disabled = false
   sampleButton.disabled = false
+  walkthroughButton.disabled = false
 })()
