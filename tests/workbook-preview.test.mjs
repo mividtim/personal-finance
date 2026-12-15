@@ -34,9 +34,22 @@ test('bundled workbook previews match the normalized and reconciled synthetic fi
   assert.deepEqual(await persistWorkbook(db, 'Paper village', [...winter.entries, ...spring.entries]),
     { inserted: 6, unchanged: 0 })
 
+  await db.exec(`
+    INSERT INTO accounts VALUES ('Lantern','USD');
+    INSERT INTO checkpoints(account,through_day,balance) VALUES ('Lantern','2031-12-31',310000);
+  `)
+  const lantern = normalizeWorksheet('register', 'Lantern sales', [
+    ['2032-04-09', 'Lantern', 'Lantern sale', '284.19'],
+    ['2032-12-31', 'Lantern', 'Supplies', '-134.12']
+  ])
+  assert.deepEqual(lantern.diagnostics, [])
+  assert.deepEqual(await persistWorkbook(db, 'Lantern stall', lantern.entries),
+    { inserted: 2, unchanged: 0 })
+
   const snapshots = {
     balanced: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741743n),
-    discrepant: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741748n)
+    discrepant: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741748n),
+    forecast: await reconcileWorkbookYear(db, 'Lantern', 2032, 325007n)
   }
   const actual = await readFile(new URL('../web/workbook-preview-snapshots.js', import.meta.url), 'utf8')
   const generated = '// Snapshot parity is checked by tests/workbook-preview.test.mjs.\n' +

@@ -1,20 +1,32 @@
 const $ = selector => document.querySelector(selector)
-const money = cents => (cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+const money = formatExactUsdCents
 const now = new Date()
-function date(offset) {
-  const d = new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset,12)
+function date(offset, start = now) {
+  const d = new Date(start)
+  d.setHours(12, 0, 0, 0)
+  d.setDate(d.getDate() + offset)
   return d.toLocaleDateString('sv-SE')
+}
+
+function defaultHorizon(start) {
+  const last = new Date(start)
+  last.setMonth(last.getMonth() + 2, 0)
+  return date(0, last)
 }
 const end = $('#end'), day = $('#day')
 end.min = day.min = day.value = date(0)
-end.value = date(new Date(now.getFullYear(),now.getMonth()+2,0).getDate()
-  + new Date(now.getFullYear(),now.getMonth()+1,0).getDate() - now.getDate())
-const entries = [
-  {date:date(1),memo:'Rent',amount:-145000,scheduled:true},
-  {date:date(4),memo:'Electricity',amount:-12500},
-  {date:date(6),memo:'Paycheck',amount:225000},
-  {date:date(12),memo:'Internet',amount:-6900}
-]
+end.value = defaultHorizon(now)
+function sampleForecastEntries(start) {
+  return [
+    {date:date(1, start),memo:'Rent',amount:-145000,scheduled:true},
+    {date:date(4, start),memo:'Electricity',amount:-12500},
+    {date:date(6, start),memo:'Paycheck',amount:225000},
+    {date:date(12, start),memo:'Internet',amount:-6900}
+  ]
+}
+let entries = sampleForecastEntries(now)
+let opening = 290000
+let openingDay = date(0)
 let through = end.value
 let reserve = 100000
 let nextSchedule = 1
@@ -22,14 +34,13 @@ let nextSchedule = 1
 function forecastEntries() {
   return entries.flatMap(entry => {
     if (!entry.monthly) return [{...entry, source: entry}]
-    return expandMonthly(entry, date(0), through, entry.overrides).map(row => ({
+    return expandMonthly(entry, openingDay, through, entry.overrides).map(row => ({
       ...row, memo: entry.memo, scheduled: entry.states.get(row.id) ?? false, entry
     }))
   })
 }
 
 function render() {
-  const opening = 290000
   const {rows,minimum,margin,status} = project(opening,forecastEntries(),through,reserve)
   document.body.dataset.risk = status
   $('section').innerHTML = '<div>Forecast low<strong>'+money(minimum)+'</strong></div><div>'+
@@ -37,7 +48,7 @@ function render() {
     '</strong></div><mark>'+status+'</mark>'
   const body = $('#forecast')
   body.replaceChildren()
-  for (const row of [{date:date(0),memo:'Opening balance',balance:opening},...rows]) {
+  for (const row of [{date:openingDay,memo:'Opening balance',balance:opening},...rows]) {
     const tr = body.insertRow()
     tr.insertCell().textContent = row.date
     tr.insertCell().textContent = row.memo
@@ -105,3 +116,39 @@ $('#entry-form').onsubmit = event => {
   $('#memo').focus()
 }
 render()
+
+const workbookFixture = $('#fixture')
+const workbookLoadStatus = $('#workbook-load-status')
+$('#load-workbook').onclick = () => {
+  if (!Object.hasOwn(workbookPreviewSnapshots, workbookFixture.value)) return
+  const candidate = workbookForecastOpening(workbookPreviewSnapshots[workbookFixture.value])
+  if (candidate.error) {
+    workbookLoadStatus.textContent = candidate.error
+    return
+  }
+
+  const start = new Date(candidate.day + 'T12:00:00')
+  const nextEntries = sampleForecastEntries(start)
+  const nextThrough = defaultHorizon(start)
+  try {
+    const {margin} = project(candidate.cents, nextEntries, nextThrough, reserve)
+    if (!Number.isSafeInteger(margin)) throw RangeError('Invalid cents')
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    workbookLoadStatus.textContent = 'Forecast opening refused. Projected balances exceed the exact cents range.'
+    return
+  }
+
+  opening = candidate.cents
+  openingDay = candidate.day
+  entries = nextEntries
+  through = end.value = nextThrough
+  end.min = day.min = day.value = openingDay
+  $('#memo').value = $('#amount').value = ''
+  $('#monthly').checked = false
+  $('#history').hidden = $('#history-nav').hidden = $('#history-editor').hidden = true
+  $('#opening-source').textContent = 'Forecast opening source · ' + candidate.source
+  render()
+  workbookLoadStatus.textContent = 'Workbook opening loaded for ' + openingDay + '.'
+}
+workbookFixture.addEventListener('change', () => { workbookLoadStatus.textContent = '' })
