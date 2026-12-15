@@ -1,0 +1,52 @@
+body {
+  margin: 0;
+  color: #22342e;
+  background: #f5faf7;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+button, input {
+  font: inherit;
+}
+
+a {
+  color: #16563f;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+}
+
+input {
+  max-width: 100%;
+}
+
+.table-scroll {
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th, td {
+  border-bottom: 1px solid #a5beb1;
+  padding: 0.5rem;
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+td:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

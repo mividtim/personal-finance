@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Fictional CSV preview</title>
+  <link rel="stylesheet" href="csv-preview.css">
+  <script defer src="csv-preview.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Fictional CSV preview</h1>
+    <p>Synthetic data only. This dry run reads your selection in this tab’s memory and clears on reload. The active forecast is unaffected.</p>
+    <button type="button" id="sample" disabled>Preview fictional sample</button>
+    <a id="download" download="fictional-register.csv" hidden>Download fictional CSV</a>
+    <p><label for="file">Choose a fictional CSV file</label>
+      <input id="file" type="file" accept=".csv,.txt,text/csv,text/plain" disabled></p>
+    <noscript><p>Enable JavaScript to preview or download the fictional sample.</p></noscript>
+    <details>
+      <summary>Supported CSV layout</summary>
+      <p>Use UTF-8 and the exact header <code>date,account,description,amount</code>. Limits are 64 KiB, 400 data records, and 512 UTF-16 code units per cell. Quotes can wrap cells containing commas, line breaks, or doubled quotes.</p>
+      <p>Use a calendar date in YYYY-MM-DD format and nonblank account and description cells. Amounts use a period and exactly two decimal places, with an optional leading + or -. For example, -12.34 becomes -1234 cents. The range is ±9,007,199,254,740,991 cents.</p>
+    </details>
+    <h2>Preview results</h2>
+    <p id="result" role="status">Choose a file or preview the sample.</p>
+    <ul id="errors" aria-label="Row errors" hidden></ul>
+    <div class="table-scroll" role="region" aria-label="Valid rows" tabindex="0" hidden>
+      <table>
+        <thead><tr><th scope="col">Record</th><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Description</th><th scope="col">Amount (cents)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>
