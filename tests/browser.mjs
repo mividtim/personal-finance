@@ -16,7 +16,7 @@ try {
   assert.match(guidance, /reload to restore the default checking demo/i)
   assert.match(guidance, /clear isolated forecast.*reload the preview to clear the CSV/is)
 
-  await startingPaths.getByRole('link', {name: 'Try the bundled workbook what-if'}).click()
+  await startingPaths.getByRole('link', {name: 'Preview a synthetic workbook'}).click()
   assert.equal(page.url(), home + '#workbook-preview')
   await page.getByRole('heading', {name: 'Workbook preview'}).waitFor()
   await page.getByRole('button', {name: 'Load workbook opening'}).waitFor()
