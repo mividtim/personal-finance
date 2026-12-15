@@ -65,13 +65,15 @@ try {
   const name = 'read_sample_scenario'
   const args = {scenario: 'lantern-restaurant', through: '2033-02-28'}
   const targets = [25000, 1000000]
+  const maple = {scenario: 'maple-restaurant', through: '2033-12-31', targetCents: 300000}
+  const samples = [...targets.map(targetCents => ({...args, targetCents})), maple]
   const packets = [
     {id: 1, method: 'initialize', params: {
       protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'webmcp-parity', version: '1'}
     }},
     {method: 'notifications/initialized'},
-    ...targets.map((targetCents, index) => ({id: index + 2, method: 'tools/call',
-      params: {name, arguments: {...args, targetCents}}}))
+    ...samples.map((input, index) => ({id: index + 2, method: 'tools/call',
+      params: {name, arguments: input}}))
   ]
   const stdio = spawnSync(process.execPath, [fileURLToPath(new URL('../mcp/forecast-stdio.mjs', import.meta.url))], {
     input: packets.map(packet => JSON.stringify({jsonrpc: '2.0', ...packet})).join('\n') + '\n',
@@ -80,12 +82,18 @@ try {
   assert.ifError(stdio.error)
   assert.equal(stdio.status, 0, stdio.stderr)
   const responses = stdio.stdout.trim().split('\n').map(line => JSON.parse(line))
-  assert.deepEqual(responses.map(response => response.id), [1, 2, 3])
+  assert.deepEqual(responses.map(response => response.id), [1, 2, 3, 4])
+
+  const stdioResult = index => {
+    const {result} = responses[index + 1]
+    assert.equal(result.isError, undefined)
+    return JSON.parse(result.content[0].text)
+  }
 
   for (const [index, targetCents] of targets.entries()) {
     const input = {...args, targetCents}
     const result = JSON.parse(await invoke(name, input))
-    assert.deepEqual(result, JSON.parse(responses[index + 1].result.content[0].text))
+    assert.deepEqual(result, stdioResult(index))
     assert.deepEqual(result, {
       ...input, openingDay: '2033-01-01', baselineEndCents: 335606, scenarioEndCents: 360606,
       cumulativeSavingsCents: 25000,
@@ -104,16 +112,54 @@ try {
   assert.equal(requests.length, count)
   console.log('Native Lantern refused six invalid inputs, baseline unchanged, zero invocation requests',
     execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim())
+  const mapleResult = JSON.parse(await invoke(name, maple))
+  assert.deepEqual(mapleResult, stdioResult(2))
+  assert.deepEqual(mapleResult, {
+    ...maple, openingDay: '2033-01-01',
+    baselineEndCents: 768996, scenarioEndCents: 1107997, cumulativeSavingsCents: 339001,
+    firstTargetDate: '2033-11-18',
+    baselineLow: {cents: 175500, date: '2033-01-03'},
+    scenarioLow: {cents: 175500, date: '2033-01-03'},
+    monthlySavings: [28000, 28000, 28000, 28000, 28000, 28000, 35000, 28000, 28000, 28000, 24001, 28000]
+      .map((cents, index) => ({month: '2033-' + String(index + 1).padStart(2, '0'), cents}))
+  })
+  for (const invalid of [
+    {...maple, through: args.through},
+    {...maple, scenario: args.scenario},
+    {...maple, through: '2033-12-30'},
+    {...maple, scenario: 'full-year'},
+    {...maple, file: 'other'}
+  ]) {
+    await assert.rejects(invoke(name, invalid))
+  }
+  assert.deepEqual(await state(), before)
+  assert.equal(requests.length, count)
+
   await page.getByLabel('Synthetic fixture').selectOption('full-year')
   await page.getByRole('button', {name: 'Load workbook opening'}).click()
   assert.match(await page.locator('#opening-source').innerText(), /Maple workbook/)
+  await page.locator('#restaurant-target').fill('3000')
+  const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'})
+  const money = cents => usd.format(cents / 100)
+  const monthly = mapleResult.monthlySavings.map(({month, cents}) => `${month} ${money(cents)}`).join(', ')
+  assert.equal(await page.locator('#restaurant-result').innerText(),
+    `Baseline end balance ${money(mapleResult.baselineEndCents)}. Scenario end balance ${money(mapleResult.scenarioEndCents)}. ` +
+    `Cumulative savings ${money(mapleResult.cumulativeSavingsCents)}. Monthly improvement (other months $0.00) · ${monthly}. ` +
+    `First reaches ${money(maple.targetCents)} on ${mapleResult.firstTargetDate}.`)
+  const risk = await page.locator('#restaurant-cash-risk').innerText()
+  assert.ok(risk.startsWith(`Baseline lowest cash ${money(mapleResult.baselineLow.cents)} on ${mapleResult.baselineLow.date},`))
+  assert.ok(risk.includes(`Scenario lowest cash ${money(mapleResult.scenarioLow.cents)} on ${mapleResult.scenarioLow.date},`))
+  assert.equal(await page.locator('#full-year-cash-path tbody tr').count(), 12)
+
   const mapleState = await state()
+  const mapleRequests = requests.length
   const lanternResult = JSON.parse(await invoke(name, {...args, targetCents: 25000}))
-  assert.deepEqual(lanternResult, JSON.parse(responses[1].result.content[0].text))
-  await assert.rejects(invoke(name, {...args, scenario: 'full-year', targetCents: 300000}))
+  assert.deepEqual(lanternResult, stdioResult(0))
+  assert.deepEqual(JSON.parse(await invoke(name, maple)), mapleResult)
   assert.deepEqual(await state(), mapleState)
-  assert.equal(requests.length, count)
-  console.log('Native WebMCP kept Lantern-only parity with Maple loaded; full-year request refused and baseline preserved.')
+  assert.equal(requests.length, mapleRequests)
+  console.log('Native Maple result matched stdio and browser display', JSON.stringify(mapleResult))
+  console.log('Native Maple refused invalid inputs, both fixtures kept parity with Maple loaded, baseline unchanged, zero invocation requests')
   console.log('Native discovery', names, 'two results matched PER-25', expected,
     'invalid input and unknown write rejected, register unchanged, zero invocation requests')
 } finally {
@@ -133,7 +179,13 @@ try {
   await page.locator('#load-workbook').click()
   assert.equal(await page.locator('#workbook-load-status').innerText(), 'Workbook opening loaded for 2033-01-01.')
   assert.deepEqual(errors, [])
-  console.log('Browser fallback loaded the Lantern workbook with native registration unavailable')
+  await page.locator('#fixture').selectOption('full-year')
+  await page.locator('#load-workbook').click()
+  assert.match(await page.locator('#opening-source').innerText(), /Maple workbook/)
+  await page.locator('#restaurant-target').fill('3000')
+  assert.match(await page.locator('#restaurant-result').innerText(), /First reaches \$3,000\.00 on 2033-11-18\./)
+  assert.deepEqual(errors, [])
+  console.log('Browser fallback loaded Lantern and Maple with native registration unavailable')
 } finally {
   await fallback.close()
 }
