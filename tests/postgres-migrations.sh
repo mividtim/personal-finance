@@ -18,17 +18,21 @@ for pass in 1 2; do
 DO $$
 BEGIN
   IF (SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables WHERE schemaname='public')
-      IS DISTINCT FROM ARRAY['accounts','checkpoints','transfers'] THEN
+      IS DISTINCT FROM ARRAY['accounts','checkpoints','transfers','workbook_entries'] THEN
     RAISE EXCEPTION 'Unexpected ledger table set';
   END IF;
   IF (SELECT array_agg(conname::text ORDER BY conname) FROM pg_constraint
       WHERE connamespace='public'::regnamespace AND convalidated)
       IS DISTINCT FROM ARRAY['accounts_currency_check','accounts_id_currency_key','accounts_pkey',
         'checkpoints_account_fkey','checkpoints_pkey','transfers_amount_check','transfers_check',
-        'transfers_pkey','transfers_source_id_currency_fkey','transfers_target_id_currency_fkey'] THEN
+        'transfers_pkey','transfers_source_id_currency_fkey','transfers_target_id_currency_fkey',
+        'workbook_entries_account_fkey','workbook_entries_pkey','workbook_entries_source_row_check'] THEN
     RAISE EXCEPTION 'Unexpected ledger constraints';
   END IF;
-  IF to_regclass('public.incoming') IS NULL OR to_regclass('public.outgoing') IS NULL
+  IF to_regclass('public.workbook_history') IS NULL
+      OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.workbook_entries'::regclass
+        AND tgname='workbook_change' AND tgfoid='public.invalidate_workbook_checkpoints()'::regprocedure)
+      OR to_regclass('public.incoming') IS NULL OR to_regclass('public.outgoing') IS NULL
       OR NOT EXISTS (SELECT FROM pg_views WHERE schemaname='public' AND viewname='postings')
       OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.transfers'::regclass
         AND tgname='transfer_change' AND tgfoid='public.invalidate_checkpoints()'::regprocedure)
