@@ -350,6 +350,86 @@ try {
   assert.equal(await forecastRows(), rowsBefore)
   console.log('PER-45 mixed account and unsafe paths refused, separate register unchanged')
 
+
+  const walkthrough = page.getByRole('button', { name: 'Preview single-account walkthrough sample' })
+  const sampleCheckpoint = page.locator('#walkthrough-checkpoint')
+  await walkthrough.waitFor()
+  await sampleCheckpoint.waitFor()
+  const balances = await sampleCheckpoint.locator('strong').allTextContents()
+  assert.deepEqual(balances, ['2375.00', '2550.00'])
+  await walkthrough.click()
+  await expectStatus('3 valid, 0 invalid.')
+  const walkthroughRows = await table()
+  assert.deepEqual(walkthroughRows, [
+    ['2', '2034-02-27', 'Cedar Checking', 'Demo reimbursement', '32500'],
+    ['3', '2034-02-28', 'Cedar Checking', 'Demo groceries', '-10550'],
+    ['4', '2034-03-01', 'Cedar Checking', 'Demo transit pass', '-4450']
+  ])
+  assert.equal(await advisory.isVisible(), false)
+  assert.equal(await account.inputValue(), '')
+  assert.equal(await opening.inputValue(), '')
+  assert.equal(await expected.inputValue(), '')
+  assert.equal(await report.isVisible(), false)
+  assert.equal(await run.isVisible(), false)
+  await noForecast()
+
+  await account.selectOption('Cedar Checking')
+  await opening.fill(balances[0])
+  assert.equal(await run.isVisible(), false)
+  await expected.fill(balances[1])
+  await expectStatus('Balances match.')
+  const walkthroughClose = await report.locator('dd').allTextContents()
+  assert.deepEqual(walkthroughClose, ['255000', '0'])
+  await run.waitFor()
+  await noForecast()
+  await run.click()
+  await isolated.waitFor()
+  const walkthroughProjection = await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent)))
+  assert.deepEqual(walkthroughProjection, [
+    ['2034-03-01', 'Reconciled opening', '—', '$2,550.00'],
+    ['2034-03-02', 'Generated rent', '-$1,450.00', '$1,100.00'],
+    ['2034-03-05', 'Generated electricity', '-$125.00', '$975.00'],
+    ['2034-03-07', 'Generated paycheck', '$2,250.00', '$3,225.00'],
+    ['2034-03-13', 'Generated internet', '-$69.00', '$3,156.00']
+  ])
+  await expectStatus('Forecast low · $975.00')
+  console.log('PER-48 visible sample and checkpoint, manual reconciliation and explicit forecast', JSON.stringify({
+    checkpoint: await sampleCheckpoint.innerText(), rows: walkthroughRows, reconciliation: walkthroughClose,
+    source: await page.locator('#csv-forecast-source').innerText(), projection: walkthroughProjection
+  }))
+
+  await sampleButton.click()
+  assert.deepEqual(await table(), sampleRows)
+  assert.equal(await opening.inputValue(), '')
+  assert.equal(await expected.inputValue(), '')
+  assert.equal(await report.isVisible(), false)
+  await noForecast()
+  await account.selectOption('Orchard Checking')
+  await opening.fill('2000.00')
+  await expected.fill('2112.66')
+  await expectStatus('Balances match.')
+  await expectStatus('Forecast requires a single-account CSV.')
+  assert.equal(await run.isVisible(), false)
+  await walkthrough.click()
+  assert.deepEqual(await table(), walkthroughRows)
+  assert.equal(await account.inputValue(), '')
+  assert.equal(await opening.inputValue(), '')
+  assert.equal(await expected.inputValue(), '')
+  assert.equal(await report.isVisible(), false)
+  await noForecast()
+  await select(sampleFile)
+  await page.getByRole('cell', { name: 'Orchard Savings', exact: true }).waitFor()
+  assert.deepEqual(await table(), sampleRows)
+  assert.equal(await file.inputValue(), '')
+  assert.equal(await run.isVisible(), false)
+  await noForecast()
+  assert.equal(await forecastLow.innerText(), forecastBefore)
+  assert.equal(await forecastRows(), rowsBefore)
+  console.log('PER-48 switching samples and selecting the original download reset the checkpoint and projection', JSON.stringify({
+    mixedRows: await table(), refusal: 'Forecast requires a single-account CSV.', defaultLow: await forecastLow.innerText()
+  }))
+
   assert.equal(page.url(), url)
   assert.equal(context.pages().length, 2)
   assert.deepEqual(pageErrors, [])
