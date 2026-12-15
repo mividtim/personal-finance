@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {expandMonthly} from '../web/recurrence.mjs'
 import project from '../web/ledger.js'
-import lanternRestaurantEntries from '../web/lantern-forecast.js'
+import {lanternForecastEntries} from '../web/lantern-forecast.js'
 import scenario from '../web/restaurant-scenario.js'
 
 const {restaurantDebit, restaurantScenario, parseRestaurantTarget} = scenario
@@ -49,16 +49,13 @@ test('a $9,500 target is first reached on the nineteenth debit', () => {
 })
 
 test('Lantern comparison projects tagged debits in exact cents without changing the baseline', () => {
-  const entries = Object.freeze([
-    Object.freeze({date:'2033-01-02', amount:-145000}),
-    ...lanternRestaurantEntries.map(entry => Object.freeze({...entry}))
-  ])
+  const entries = Object.freeze(lanternForecastEntries('2033-01-01').map(Object.freeze))
   const {rows} = project(325007, entries, '2033-02-28')
   const baseline = Object.freeze(rows.map(Object.freeze))
   const compare = target => scenario.compareRestaurantForecast(325007, baseline, target)
 
   assert.deepEqual(compare(25000), {
-    baselineEnd: 130006n, scenarioEnd: 155006n, cumulativeSavings: 25000n,
+    baselineEnd: 335606n, scenarioEnd: 360606n, cumulativeSavings: 25000n,
     monthlySavings: [['2033-01', 10000n], ['2033-02', 15000n]],
     firstTargetDate: '2033-02-08', eligibleCount: 2
   })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { release } from 'node:os'
 import { chromium } from 'playwright'
 
@@ -115,13 +116,54 @@ try {
   console.log('Accepted workbook opening', JSON.stringify(loaded))
   assert.equal(await page.getByLabel('Scenario through').isVisible(), false)
   assert.match(await restaurantPeriod.innerText(), /Lantern workbook.*2033-01-01 through 2033-02-28/)
-  const comparison = 'Baseline end balance $3,356.06. Scenario end balance $3,606.06. Cumulative savings $250.00. Monthly improvement (other months $0.00) · 2033-01 $100.00, 2033-02 $150.00.'
-  assert.equal(await restaurantResult.innerText(), comparison + ' Target not reached through 2033-02-28.')
-  console.log('Lantern default target', await restaurantPeriod.innerText(), await restaurantResult.innerText())
-  await scenarioTarget.fill('250')
-  assert.equal(await restaurantResult.innerText(), comparison + ' First reaches $250.00 on 2033-02-08.')
-  assert.deepEqual(await snapshot(), loaded)
-  console.log('Lantern edited target, baseline unchanged', await restaurantResult.innerText())
+  const args = {scenario: 'lantern-restaurant', through: '2033-02-28'}
+  const call = (id, args) => ({id, method: 'tools/call', params: {
+    name: 'read_sample_scenario', arguments: args
+  }})
+  const requests = [
+    {id: 1, method: 'initialize', params: {
+      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'lantern-parity-check', version: '1'}
+    }},
+    {method: 'notifications/initialized'},
+    call(2, {...args, targetCents: 25000}),
+    call(3, {...args, targetCents: 1000000}),
+    call(4, {...args, scenario: 'unsupported', targetCents: 25000})
+  ].map(request => JSON.stringify({jsonrpc: '2.0', ...request}))
+  const stdio = spawnSync(process.execPath, [fileURLToPath(new URL('../mcp/forecast-stdio.mjs', import.meta.url))], {
+    input: requests.join('\n') + '\n', encoding: 'utf8', timeout: 10000
+  })
+  assert.ifError(stdio.error)
+  assert.equal(stdio.status, 0, stdio.stderr)
+  assert.equal(stdio.stderr, '')
+  const responses = stdio.stdout.trim().split('\n').map(line => JSON.parse(line))
+  console.log('Lantern MCP requests', requests.join('\n'))
+  console.log('Lantern MCP responses', stdio.stdout.trim())
+  assert.deepEqual(responses.map(response => response.id), [1, 2, 3, 4])
+  assert.equal(responses[0].result.protocolVersion, '2025-06-18')
+  assert.deepEqual(responses[3].result, {isError: true, content: [
+    {type: 'text', text: 'Unsupported sample scenario'}
+  ]})
+
+  const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'})
+  const money = cents => usd.format(cents / 100)
+  for (const [index, targetCents, firstTargetDate] of [[1, 25000, '2033-02-08'], [2, 1000000, null]]) {
+    const comparison = JSON.parse(responses[index].result.content[0].text)
+    assert.deepEqual(comparison, {
+      ...args, openingDay: '2033-01-01', targetCents,
+      baselineEndCents: 335606, scenarioEndCents: 360606, cumulativeSavingsCents: 25000,
+      monthlySavings: [{month: '2033-01', cents: 10000}, {month: '2033-02', cents: 15000}],
+      firstTargetDate
+    })
+    await scenarioTarget.fill(String(targetCents / 100))
+    const displayed = await restaurantResult.innerText()
+    const monthly = comparison.monthlySavings.map(({month, cents}) => month + ' ' + money(cents))
+    const targetStatus = firstTargetDate
+      ? `First reaches ${money(targetCents)} on ${firstTargetDate}.`
+      : `Target not reached through ${comparison.through}.`
+    assert.equal(displayed, `Baseline end balance ${money(comparison.baselineEndCents)}. Scenario end balance ${money(comparison.scenarioEndCents)}. Cumulative savings ${money(comparison.cumulativeSavingsCents)}. Monthly improvement (other months $0.00) · ${monthly.join(', ')}. ${targetStatus}`)
+    assert.deepEqual(await snapshot(), loaded)
+    console.log('Lantern Chromium parity', displayed, 'Register, forecast summary and baseline controls unchanged.')
+  }
 
   const forecastHorizon = page.getByLabel('Forecast through')
   await forecastHorizon.fill('2033-01-07')

@@ -13,6 +13,15 @@ Try adding a −500 expense today. The forecast low should fall from $1,325
 to $825. Mark the expense scheduled, then shorten the horizon to today.
 The low should become $2,400 and the expense should stay scheduled.
 
+## Read the Lantern scenario over MCP
+
+Start the stdio server with `node mcp/forecast-stdio.mjs`. After MCP
+initialization, call `read_sample_scenario` with `scenario: "lantern-restaurant"`,
+`through: "2033-02-28"` and a positive safe integer `targetCents`. The
+tool uses the bundled reconciled Lantern opening and projected entries.
+Balances and monthly savings are integer cents. `firstTargetDate` is
+`null` when cumulative savings stay below the target.
+
 ## Run the synthetic smoke checks
 
 From the repository root, use Node.js 24 and npm. Check `node --version`

@@ -47,7 +47,7 @@ test('invented forecast over MCP stdio matches PER-25 and offers no mutation', {
   assert.equal((await request('tools/list')).error.code, -32002)
   send({method: 'notifications/initialized'})
   const {result: {tools}} = await request('tools/list')
-  assert.deepEqual(tools.map(tool => tool.name), ['read_forecast'])
+  assert.deepEqual(tools.map(tool => tool.name), ['read_forecast', 'read_sample_scenario'])
   assert.equal(tools[0].annotations.readOnlyHint, true)
   assert.deepEqual(tools[0].inputSchema.required.toSorted(), ['entries', 'opening', 'reserve', 'through'])
 
@@ -70,7 +70,9 @@ test('invented forecast over MCP stdio matches PER-25 and offers no mutation', {
   assert.equal(invalid.isError, true)
   assert.match(invalid.content[0].text, /reserve must be nonnegative/i)
   assert.deepEqual((await call('read_forecast', fixture)).result, first)
-  const limited = (await call('read_forecast', fixture)).result
+  const limited = (await call('read_sample_scenario', {
+    scenario: 'lantern-restaurant', through: '2033-02-28', targetCents: 25000
+  })).result
   assert.equal(limited.isError, true)
   assert.deepEqual(limited.content, [{type: 'text', text: 'Forecast rate limit reached. Retry after 1 ms.'}])
   assert.deepEqual((await request('ping')).result, {})

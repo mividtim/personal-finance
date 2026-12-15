@@ -2,12 +2,8 @@ const $ = selector => document.querySelector(selector)
 const money = formatExactUsdCents
 const now = new Date()
 function date(offset, start = now) {
-  const d = new Date(start)
-  d.setHours(12, 0, 0, 0)
-  d.setDate(d.getDate() + offset)
-  return d.toLocaleDateString('sv-SE')
+  return sampleForecastDate(offset, start)
 }
-
 function defaultHorizon(start) {
   const last = new Date(start)
   last.setMonth(last.getMonth() + 2, 0)
@@ -16,14 +12,6 @@ function defaultHorizon(start) {
 const end = $('#end'), day = $('#day')
 end.min = day.min = day.value = date(0)
 end.value = defaultHorizon(now)
-function sampleForecastEntries(start) {
-  return [
-    {date:date(1, start),memo:'Rent',amount:-145000,scheduled:true},
-    {date:date(4, start),memo:'Electricity',amount:-12500},
-    {date:date(6, start),memo:'Paycheck',amount:225000},
-    {date:date(12, start),memo:'Internet',amount:-6900}
-  ]
-}
 let entries = sampleForecastEntries(now)
 let opening = 290000
 let openingDay = date(0)
@@ -130,9 +118,8 @@ $('#load-workbook').onclick = () => {
   }
 
   const start = new Date(candidate.day + 'T12:00:00')
-  const nextEntries = sampleForecastEntries(start)
   const isLantern = workbookFixture.value === 'forecast'
-  if (isLantern) nextEntries.push(...lanternRestaurantEntries.map(entry => ({...entry})))
+  const nextEntries = isLantern ? lanternForecastEntries(candidate.day) : sampleForecastEntries(start)
   const nextThrough = defaultHorizon(start)
   try {
     const {margin} = project(candidate.cents, nextEntries, nextThrough, reserve)

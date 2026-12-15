@@ -25,3 +25,5 @@ const workbookPreviewSnapshots = {
     "discrepancyMinor": "0"
   }
 }
+
+if (typeof module !== 'undefined') module.exports = workbookPreviewSnapshots
