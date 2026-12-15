@@ -255,6 +255,35 @@ try {
   ])
   const maple = await snapshot()
   await scenarioTarget.fill('3000')
+  const breakdown = page.locator('#restaurant-breakdown')
+  const breakdownTable = page.locator('#restaurant-breakdown-table')
+  const debitRows = () => breakdownTable.locator('tbody tr').evaluateAll(rows =>
+    rows.map(row => [...row.cells].map(cell => cell.textContent)))
+  assert.equal(await breakdownTable.isVisible(), false)
+  await breakdown.locator('summary').click()
+  assert.equal(await breakdownTable.isVisible(), true)
+  const auditedDebits = await debitRows()
+  assert.equal(auditedDebits.length, 12)
+  assert.ok(auditedDebits.every(row => row[1] === 'Restaurant budget'))
+  assert.deepEqual(auditedDebits[0],
+    ['2033-01-18', 'Restaurant budget', 'None', '-$560.00', '-$280.00', '$280.00', '$280.00', ''])
+  assert.deepEqual(auditedDebits[6],
+    ['2033-07-18', 'Restaurant budget', 'Applied', '-$700.01', '-$350.01', '$350.00', '$2,030.00', ''])
+  assert.deepEqual(auditedDebits.filter(row => row[7]), [
+    ['2033-11-18', 'Restaurant budget', 'Applied', '-$480.03', '-$240.02', '$240.01', '$3,110.01', 'First reached']
+  ])
+  assert.deepEqual(auditedDebits.at(-1),
+    ['2033-12-18', 'Restaurant budget', 'None', '-$560.00', '-$280.00', '$280.00', '$3,390.01', ''])
+  await forecastHorizon.fill('2033-01-17')
+  await forecastHorizon.dispatchEvent('change')
+  const emptyBreakdown = await page.locator('#restaurant-breakdown-empty').innerText()
+  assert.match(emptyBreakdown, /No eligible tagged fictional restaurant debits/)
+  assert.equal(await breakdownTable.isVisible(), false)
+  assert.equal((await debitRows()).length, 0)
+  await forecastHorizon.fill('2033-12-31')
+  await forecastHorizon.dispatchEvent('change')
+  assert.deepEqual(await debitRows(), auditedDebits)
+  console.log('PER-41 Chromium debit breakdown', JSON.stringify(auditedDebits), emptyBreakdown)
   const mapleResult = await restaurantResult.innerText()
   const mapleRisk = await cashRisk.innerText()
   assert.match(mapleResult, /^Baseline end balance \$7,689\.96\. Scenario end balance \$11,079\.97\. Cumulative savings \$3,390\.01\./)
@@ -291,6 +320,7 @@ try {
   await loadOpening.click()
   assert.deepEqual(await snapshot(), loaded)
   assert.equal(await path.isVisible(), false)
+  assert.equal(await breakdown.isVisible(), false)
   await fixture.selectOption('full-year')
   await loadOpening.click()
   assert.deepEqual(await snapshot(), maple)
