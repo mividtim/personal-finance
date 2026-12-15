@@ -15,9 +15,22 @@ const entries = [
   {date:date(6),memo:'Paycheck',amount:225000},
   {date:date(12),memo:'Internet',amount:-6900}
 ]
+let through = end.value
+let reserve = 100000
+let nextSchedule = 1
+
+function forecastEntries() {
+  return entries.flatMap(entry => {
+    if (!entry.monthly) return [{...entry, source: entry}]
+    return expandMonthly(entry, date(0), through, entry.overrides).map(row => ({
+      ...row, memo: entry.memo, scheduled: entry.states.get(row.id) ?? false, entry
+    }))
+  })
+}
+
 function render() {
   const opening = 290000
-  const {rows,minimum,margin,status} = project(opening,entries.map((e,index)=>({...e,index})),end.value)
+  const {rows,minimum,margin,status} = project(opening,forecastEntries(),through,reserve)
   document.body.dataset.risk = status
   $('section').innerHTML = '<div>Forecast low<strong>'+money(minimum)+'</strong></div><div>'+
     (margin<0?'Reserve shortfall':'Safe to spend')+'<strong>'+money(Math.abs(margin))+
@@ -36,21 +49,57 @@ function render() {
       select.add(new Option('Expected'))
       select.add(new Option('Scheduled'))
       select.selectedIndex = row.scheduled ? 1 : 0
-      select.onchange = () => entries[row.index].scheduled = !!select.selectedIndex
+      select.onchange = () => {
+        const scheduled = !!select.selectedIndex
+        if (row.entry) row.entry.states.set(row.id, scheduled)
+        else row.source.scheduled = scheduled
+      }
       state.append(select)
     }
-    tr.insertCell().textContent = row.amount === undefined ? '—' : money(row.amount)
+    const change = tr.insertCell()
+    if (row.entry) {
+      tr.dataset.occurrence = row.id
+      const input = $('#amount').cloneNode()
+      input.removeAttribute('id')
+      input.removeAttribute('placeholder')
+      input.setAttribute('aria-label', row.memo + ' amount for ' + row.date)
+      input.style.width = '100%'
+      input.value = (row.amount / 100).toFixed(2)
+      input.onchange = () => {
+        if (!input.reportValidity()) return
+        row.entry.overrides[row.date] = Math.round(input.valueAsNumber * 100)
+        render()
+      }
+      change.append(input)
+    } else change.textContent = row.amount === undefined ? '—' : money(row.amount)
     const cell = tr.insertCell()
     const value = document.createElement(row.balance === minimum?'mark':'span')
     value.textContent = money(row.balance)
     cell.append(value)
   }
 }
-end.onchange = () => { if(end.reportValidity()) render() }
-$('form').onsubmit = event => {
+end.onchange = () => {
+  if (!end.reportValidity()) return
+  through = end.value
+  render()
+}
+$('#reserve').onchange = event => {
+  if (!event.target.reportValidity()) return
+  reserve = Math.round(event.target.valueAsNumber * 100)
+  render()
+}
+$('#entry-form').onsubmit = event => {
   event.preventDefault()
-  entries.push({date:day.value,memo:$('#memo').value.trim(),amount:Math.round($('#amount').valueAsNumber*100)})
-  if(day.value>end.value || !end.validity.valid) end.value = day.value
+  if (!day.reportValidity() || !end.reportValidity()) return
+  const entry = {date:day.value, memo:$('#memo').value.trim(), amount:Math.round($('#amount').valueAsNumber*100)}
+  if ($('#monthly').checked) {
+    Object.assign(entry, {monthly:true, id:'monthly-' + nextSchedule++, start:day.value,
+      overrides:{}, states:new Map()})
+    $('#monthly').checked = false
+  }
+  entries.push(entry)
+  if (day.value > end.value) end.value = day.value
+  through = end.value
   $('#memo').value = $('#amount').value = ''
   render()
   $('#memo').focus()
