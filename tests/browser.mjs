@@ -140,4 +140,42 @@ try {
     console.log('Jumped to earliest date, returned to 2015-01-03 by stable ID, then to opening', await page.inputValue('#jump'))
   }
   assert.equal(counts[0], counts[1])
+
+  // Fixed June 1, 2040. The four one-off fixtures finish at $3,506.
+  await page.getByLabel('Date', {exact:true}).fill('2040-07-01')
+  await page.getByLabel('Repeat monthly').check()
+  await add('Sample dues', '-1500')
+  async function change(selector, value) {
+    const input = page.locator(selector)
+    await input.fill(value)
+    await input.press('Tab')
+  }
+  await change('#end', '2040-08-01')
+  const dues = page.locator('#forecast tr[data-occurrence]')
+  const balances = () => dues.locator('td:last-child').allTextContents()
+  assert.equal(await dues.count(), 2)
+  assert.deepEqual(await balances(), ['$2,006.00', '$506.00'])
+  assert.equal(await low(), '$506.00')
+  await dues.first().getByRole('combobox').selectOption('Scheduled')
+  await change('#end', '2040-07-31')
+  assert.equal(await dues.count(), 1)
+  await change('#end', '2040-08-01')
+  assert.equal(await dues.first().getByRole('combobox').inputValue(), 'Scheduled')
+  assert.equal(await dues.last().getByRole('combobox').inputValue(), 'Expected')
+  assert.deepEqual(await balances(), ['$2,006.00', '$506.00'])
+  console.log('July scheduled and August expected, rows', await dues.count(), 'balances', await balances())
+
+  await change('[aria-label="Sample dues amount for 2040-08-01"]', '-1650')
+  assert.equal(await dues.count(), 2)
+  assert.deepEqual(await balances(), ['$2,006.00', '$356.00'])
+  const summary = () => page.locator('section').innerText()
+  assert.equal(await low(), '$356.00')
+  assert.match(await summary(), /Reserve shortfall\s*\$644\.00/)
+  assert.equal(await page.locator('section mark').innerText(), 'Below reserve')
+  console.log('August override, rows', await dues.count(), 'balances', await balances(), await summary())
+  await change('#reserve', '300')
+  assert.equal(await low(), '$356.00')
+  assert.match(await summary(), /Safe to spend\s*\$56\.00/)
+  assert.equal(await page.locator('section mark').innerText(), 'On target')
+  console.log('Reserve $300', await summary())
 } finally { await browser.close() }

@@ -28,10 +28,11 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
 <header><h1>Checking</h1><label>Forecast through <input id="end" type="date" required></label></header>
 <section aria-live="polite"></section>
-<small>Reserve $1,000 · The highlighted balances mark the forecast low.</small>
-<form><input aria-label="Date" type="date" required id="day">
+<small><label>Cash reserve ($) <input id="reserve" type="number" min="0" max="99999999" step=".01" value="1000" required></label> · The highlighted balances mark the forecast low.</small>
+<form id="entry-form"><input aria-label="Date" type="date" required id="day">
 <input aria-label="Description" id="memo" placeholder="Description" required maxlength="60" pattern=".*\S.*">
 <input aria-label="Signed amount" id="amount" placeholder="Expense − / income +" type="number" step=".01" required min="-99999999" max="99999999">
+<label><input id="monthly" type="checkbox"> Repeat monthly</label>
 <button>Add entry</button></form>
 <div class="history-nav"><label>Jump to date <input type="date" id="jump"></label>
 <a href="#forecast" id="today">Today</a></div>
@@ -40,4 +41,4 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <button>Save description</button><button type="button" id="earlier">Move up</button>
 <button type="button" id="later">Move down</button><button type="button" id="undo-history" disabled>Undo</button></form>
 <article id="register" tabindex="0" aria-label="Checking register"><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody id="history"></tbody><tbody id="forecast"></tbody></table></article>
-<script src="ledger.js"></script><script src="app.js"></script><script src="history.js"></script></html>
+<script src="ledger.js"></script><script src="recurrence.js"></script><script src="app.js"></script><script src="history.js"></script></html>
