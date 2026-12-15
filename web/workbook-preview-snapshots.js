@@ -23,6 +23,14 @@ const workbookPreviewSnapshots = {
     "closingMinor": "325007",
     "nextOpeningMinor": "325007",
     "discrepancyMinor": "0"
+  },
+  "full-year": {
+    "account": "Maple",
+    "year": 2032,
+    "openingMinor": "389500",
+    "closingMinor": "415000",
+    "nextOpeningMinor": "415000",
+    "discrepancyMinor": "0"
   }
 }
 

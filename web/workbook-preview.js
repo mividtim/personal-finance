@@ -8,6 +8,12 @@
   const discrepancy = document.querySelector('#discrepancy')
 
   function renderPreview() {
+    if (!Object.hasOwn(workbookPreviewSnapshots, fixture.value)) {
+      for (const field of [period, opening, closing, expected, discrepancy]) field.textContent = ''
+      delete result.dataset.state
+      result.textContent = 'Choose a bundled workbook sample.'
+      return
+    }
     const report = workbookPreviewSnapshots[fixture.value]
     period.textContent = String(report.year)
     opening.textContent = formatExactUsdCents(report.openingMinor)

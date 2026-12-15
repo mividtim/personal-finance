@@ -52,6 +52,7 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <label for="fixture">Synthetic fixture</label>
 <select id="fixture" disabled>
   <option value="forecast">Reconciled Lantern sample</option>
+  <option value="full-year">Reconciled Maple full-year sample</option>
   <option value="discrepant">Opening differs by five cents</option>
   <option value="balanced">Reconciled opening beyond forecast range</option>
 </select>
@@ -63,7 +64,7 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
   <dt>Expected next opening</dt><dd id="expected"></dd>
   <dt>Discrepancy</dt><dd id="discrepancy"></dd>
 </dl>
-<p>A new forecast starts January 1 after the reviewed close with the demo forecast entries.</p>
+<p>A new forecast starts January 1 after the reviewed close with the selected sample’s forecast entries.</p>
 <button type="button" id="load-workbook">Load workbook opening</button>
 <p id="workbook-load-status" role="status"></p>
 </aside>
@@ -74,10 +75,16 @@ The debit falls on the 2nd.</p>
 <label>Cumulative improvement target ($) <input id="restaurant-target" inputmode="decimal" value="10000" required></label>
 <label id="restaurant-example-horizon">Scenario through <input id="restaurant-horizon" type="date" max="9999-12-31" value="2033-08-02" required></label>
 <p id="restaurant-forecast-period" hidden></p>
+<p id="full-year-target" hidden>For the Maple walkthrough, enter a $3,000 improvement target.</p>
 <p id="restaurant-cash-risk" aria-live="polite" hidden></p>
 <p><output id="restaurant-result" for="restaurant-target restaurant-horizon" aria-live="polite"></output></p>
+<table id="full-year-cash-path" hidden>
+  <caption>Maple cash path by month</caption>
+  <thead><tr><th scope="col">Through</th><th scope="col">Baseline cash</th><th scope="col">Scenario cash</th></tr></thead>
+  <tbody></tbody>
+</table>
 </aside>
 <script src="exact-usd.js"></script><script src="workbook-preview-snapshots.js"></script>
 <script src="workbook-preview.js"></script><script src="workbook-forecast-opening.js"></script>
-<script src="ledger.js"></script><script src="recurrence.js"></script><script src="lantern-forecast.js"></script><script src="app.js"></script><script src="history.js"></script>
+<script src="ledger.js"></script><script src="recurrence.js"></script><script src="lantern-forecast.js"></script><script src="full-year-forecast.js"></script><script src="app.js"></script><script src="history.js"></script>
 <script src="forecast-read.js"></script><script src="forecast-webmcp.js"></script><script src="restaurant-scenario.js"></script></html>
