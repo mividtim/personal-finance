@@ -48,7 +48,7 @@ try {
   context.on('request', request => request.url().startsWith('blob:') || requests.push(request.url()))
   page.on('framenavigated', frame => navigations.push(frame.url()))
   await page.getByRole('heading', { name: 'Fictional CSV preview' }).waitFor()
-  console.log('PER-44 Chromium environment', JSON.stringify({
+  console.log('CSV preview Chromium environment', JSON.stringify({
     sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     os: process.platform, release: release(), node: process.version, chromium: browser.version(),
     command: 'npm run verify', entry: page.url()
@@ -57,7 +57,7 @@ try {
   const status = page.getByRole('status', { name: 'Preview status' })
   const file = page.getByLabel('Choose a fictional CSV file')
   const sampleButton = page.getByRole('button', { name: 'Preview fictional sample' })
-  const table = () => page.locator('tbody tr').evaluateAll(rows =>
+  const table = () => page.locator('.table-scroll tbody').first().locator('tr').evaluateAll(rows =>
     rows.map(row => [...row.cells].map(cell => cell.textContent)))
   const errors = () => page.locator('#errors li').allTextContents()
   const select = buffer => file.setInputFiles({
@@ -183,6 +183,112 @@ try {
   assert.equal((await table()).length, 400)
   console.log('PER-42 record limit accepted', await status.innerText())
 
+  const isolated = page.locator('#csv-forecast')
+  const run = page.getByRole('button', { name: 'Run isolated forecast' })
+  const clear = page.getByRole('button', { name: 'Clear isolated forecast' })
+  const projected = page.locator('#csv-forecast-rows tr')
+  const single = [
+    header,
+    '2034-03-01,Demo Checking,Late synthetic debit,-0.03',
+    '2034-02-28,Demo Checking,Earlier synthetic credit,+0.10'
+  ].join('\n')
+  async function checkpoints(initial, closing) {
+    await account.selectOption('Demo Checking')
+    await opening.fill(initial)
+    await expected.fill(closing)
+  }
+  async function noForecast() {
+    await isolated.waitFor({ state: 'hidden' })
+    assert.equal(await projected.count(), 0)
+  }
+  async function loadMatch() {
+    await select(single)
+    await expectStatus('2 valid, 0 invalid.')
+    await checkpoints('1.00', '1.07')
+    await expectStatus('Balances match.')
+    await run.waitFor()
+    await noForecast()
+    await run.click()
+    await isolated.waitFor()
+  }
+
+  await loadMatch()
+  const projection = await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent)))
+  assert.deepEqual(projection, [
+    ['2034-03-01', 'Reconciled opening', '—', '$1.07'],
+    ['2034-03-02', 'Generated rent', '-$1,450.00', '-$1,448.93'],
+    ['2034-03-05', 'Generated electricity', '-$125.00', '-$1,573.93'],
+    ['2034-03-07', 'Generated paycheck', '$2,250.00', '$676.07'],
+    ['2034-03-13', 'Generated internet', '-$69.00', '$607.07']
+  ])
+  assert.match(await isolated.innerText(), /Demo Checking.*2034-03-01.*2034-03-15/)
+  await expectStatus('Forecast low · -$1,573.93')
+  console.log('PER-45 opt-in from calculated close', JSON.stringify({
+    source: await page.locator('#csv-forecast-source').innerText(), projection
+  }))
+  await clear.click()
+  await noForecast()
+  await expectStatus('Isolated forecast cleared.')
+  await run.click()
+  await isolated.waitFor()
+  await expected.fill('1.08')
+  await expectStatus('Balances differ.')
+  await noForecast()
+  assert.equal(await run.isVisible(), false)
+  await expected.fill('1.07')
+  await run.waitFor()
+  await noForecast()
+  await run.click()
+  await opening.fill('')
+  await noForecast()
+  assert.equal(await run.isVisible(), false)
+  await opening.fill('90071992547409.92')
+  await noForecast()
+  assert.equal(await run.isVisible(), false)
+  await opening.fill('1.00')
+  await run.click()
+  await account.selectOption('')
+  await noForecast()
+  assert.equal(await run.isVisible(), false)
+  console.log('PER-45 clear and checkpoint or account changes discard the projection')
+
+  for (const [contents, message] of [
+    [generated, '3 valid, 0 invalid.'],
+    [single + '\n2034-02-30,Demo Checking,Bad date,0.01', '2 valid, 1 invalid.'],
+    [Buffer.alloc(65537, 97), 'File exceeds the 64 KiB limit.'],
+    [Buffer.from([255]), 'Could not read this file as UTF-8 text.']
+  ]) {
+    await loadMatch()
+    await select(contents)
+    await expectStatus(message)
+    await noForecast()
+    assert.equal(await run.isVisible(), false)
+    console.log('PER-45 replacement cleared active projection', JSON.stringify(message))
+  }
+  await select(generated)
+  await expectStatus('3 valid, 0 invalid.')
+  await checkpoints('1.00', '1.07')
+  await expectStatus('Balances match.')
+  await expectStatus('Forecast requires a single-account CSV.')
+  assert.equal(await run.isVisible(), false)
+
+  await select(header + '\n2034-03-01,Demo Checking,Zero,0.00')
+  await expectStatus('1 valid, 0 invalid.')
+  await checkpoints('90071992547409.91', '90071992547409.91')
+  await run.click()
+  await expectStatus('Projected balances exceed the exact cents range.')
+  await noForecast()
+  await select(header + '\n9999-12-30,Demo Checking,Zero,0.00')
+  await expectStatus('1 valid, 0 invalid.')
+  await checkpoints('0.00', '0.00')
+  await expectStatus('Forecast horizon exceeds the supported calendar range.')
+  assert.equal(await run.isVisible(), false)
+  await loadMatch()
+  assert.equal(await forecastLow.innerText(), forecastBefore)
+  assert.equal(await forecastRows(), rowsBefore)
+  console.log('PER-45 mixed account and unsafe paths refused, separate register unchanged')
+
   assert.equal(page.url(), url)
   assert.equal(context.pages().length, 2)
   assert.deepEqual(pageErrors, [])
@@ -201,7 +307,13 @@ try {
   assert.deepEqual(await table(), [])
   assert.equal(await report.isVisible(), false)
   assert.equal(await expected.inputValue(), '')
-  console.log('PER-44 reload', await status.innerText())
+  await noForecast()
+  await loadMatch()
+  await page.getByRole('link', { name: 'Return to the bundled demo' }).click()
+  await page.waitForURL(forecastUrl)
+  assert.equal(await page.locator('section strong').first().innerText(), forecastBefore)
+  assert.equal(await page.locator('#forecast').innerText(), rowsBefore)
+  console.log('PER-45 reload clears the forecast and return opens the unchanged bundled demo')
 } finally {
   await browser.close()
 }
