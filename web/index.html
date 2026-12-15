@@ -21,6 +21,9 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 #history td{padding:0 14px}
 #history .spacer td{padding:0;border:0}
 .history-nav{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin:1rem 0}
+[hidden]{display:none}
+#history button{border:0;padding:0;background:transparent;color:inherit;text-decoration:underline}
+#history button[aria-pressed="true"]{font-weight:bold}
 </style>
 <header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
 <header><h1>Checking</h1><label>Forecast through <input id="end" type="date" required></label></header>
@@ -32,5 +35,9 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <button>Add entry</button></form>
 <div class="history-nav"><label>Jump to date <input type="date" id="jump"></label>
 <a href="#forecast" id="today">Today</a></div>
+<form id="history-editor" hidden aria-label="Selected history transaction">
+<label>Description for <span id="selected-date"></span> <input id="history-memo" required maxlength="60" pattern=".*\S.*"></label>
+<button>Save description</button><button type="button" id="earlier">Move up</button>
+<button type="button" id="later">Move down</button><button type="button" id="undo-history" disabled>Undo</button></form>
 <article id="register" tabindex="0" aria-label="Checking register"><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody id="history"></tbody><tbody id="forecast"></tbody></table></article>
 <script src="ledger.js"></script><script src="app.js"></script><script src="history.js"></script></html>
