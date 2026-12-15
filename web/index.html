@@ -32,7 +32,17 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
 <header><h1>Checking</h1><label>Forecast through <input id="end" type="date" max="9999-12-31" required></label></header>
 <p id="opening-source">Forecast opening source · Default checking fixture</p>
-<p><a href="#workbook-preview">Preview a synthetic workbook</a></p>
+<nav aria-labelledby="demo-start-heading">
+  <h2 id="demo-start-heading">Start with sample data</h2>
+  <p>Use fictional data only. Both previews run locally in browser memory without uploading files.</p>
+  <ul>
+    <li><a href="#workbook-preview">Preview a synthetic workbook</a> for a bundled what-if. Choose a reconciled sample and select
+      <b>Load workbook opening</b> to try the forecast and restaurant scenario. Reload to restore the default checking demo.</li>
+    <li><a href="csv-preview.html">Open the offline CSV preview</a>. Try the built-in sample or choose a fictional CSV.
+      Reconcile one account to try an isolated forecast. <b>Clear isolated forecast</b> resets the projection.
+      Reload the preview to clear the CSV and start over.</li>
+  </ul>
+</nav>
 <section aria-live="polite"></section>
 <small><label>Cash reserve ($) <input id="reserve" type="number" min="0" max="99999999" step=".01" value="1000" required></label> · The highlighted balances mark the forecast low.</small>
 <form id="entry-form"><input aria-label="Date" type="date" max="9999-12-31" required id="day">
