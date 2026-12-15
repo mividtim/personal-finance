@@ -14,7 +14,7 @@ function checkAmount(amount) {
 }
 
 /**
- * Expand one monthly schedule {id, start, amount} over inclusive YYYY-MM-DD
+ * Expand one monthly schedule {id, start, amount, category?} over inclusive YYYY-MM-DD
  * bounds. The first possible occurrence is start. Each month uses its original
  * day or the month's last day if shorter, then returns to the original day.
  * Give each schedule a unique, persistent string id. Each output id combines
@@ -41,7 +41,9 @@ function expandMonthly(schedule, from, through, overrides = {}) {
     if (date >= schedule.start && date >= from && date <= through) {
       const amount = Object.hasOwn(overrides, date) ? overrides[date] : schedule.amount
       checkAmount(amount)
-      rows.push({id: schedule.id + '/' + date, date, amount, scheduled: true})
+      const row = {id: schedule.id + '/' + date, date, amount, scheduled: true}
+      if (Object.hasOwn(schedule, 'category')) row.category = schedule.category
+      rows.push(row)
     }
     cursor.setUTCMonth(cursor.getUTCMonth() + 1)
   }
