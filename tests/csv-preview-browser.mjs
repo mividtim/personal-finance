@@ -419,7 +419,7 @@ try {
   assert.equal(await report.isVisible(), false)
   await noForecast()
   await select(sampleFile)
-  await page.getByText('Orchard Savings', { exact: true }).waitFor()
+  await page.getByRole('cell', { name: 'Orchard Savings', exact: true }).waitFor()
   assert.deepEqual(await table(), sampleRows)
   assert.equal(await file.inputValue(), '')
   assert.equal(await run.isVisible(), false)
