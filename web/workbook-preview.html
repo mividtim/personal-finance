@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Workbook preview</title>
   <link rel="stylesheet" href="workbook-preview.css">
+  <script defer src="exact-usd.js"></script>
   <script defer src="workbook-preview-snapshots.js"></script>
   <script defer src="workbook-preview.js"></script>
 </head>
@@ -12,13 +13,14 @@
   <main>
     <header>
       <h1>Workbook preview</h1>
-      <p>Compare the reconstructed year-end balance with the next opening balance using two synthetic workbook examples.</p>
+      <p>Compare the reconstructed year-end balance with the next opening balance using bundled synthetic workbook examples.</p>
     </header>
     <noscript><p>Enable JavaScript to switch between the workbook examples.</p></noscript>
     <section aria-labelledby="report-heading">
       <label for="fixture">Synthetic fixture</label>
       <select id="fixture" disabled>
-        <option value="balanced">Balanced opening</option>
+        <option value="balanced">Reconciled opening beyond forecast range</option>
+        <option value="forecast">Reconciled Lantern sample</option>
         <option value="discrepant">Opening differs by five cents</option>
       </select>
       <h2 id="report-heading">Annual reconciliation</h2>

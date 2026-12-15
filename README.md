@@ -2,7 +2,12 @@
 
 Self-hosted cash-flow planning, starting with an offline register prototype.
 Open web/index.html directly in a browser. No service or account required.
-Use fictional entries only. Reloading discards edits.
+Use fictional entries only. Reloading discards edits and restores the default forecast.
+
+Select **Preview a synthetic workbook** in the demo and choose **Load workbook
+opening** to start a new forecast from the reviewed year-end close. The next
+workbook opening is the reconciliation check. The demo reports why it refuses
+an unreconciled opening or one outside its exact cents range.
 
 Try adding a −500 expense today. The forecast low should fall from $1,325
 to $825. Mark the expense scheduled, then shorten the horizon to today.

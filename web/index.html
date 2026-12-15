@@ -22,11 +22,17 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 #history .spacer td{padding:0;border:0}
 .history-nav{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin:1rem 0}
 [hidden]{display:none}
+#workbook-preview{padding:1rem;border:1px solid #ccd6cd;border-radius:12px;background:white;margin:1rem 0}
+#workbook-preview dl{display:grid;grid-template-columns:max-content 1fr;gap:.5rem 1rem}
+#workbook-preview dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#workbook-load-status:empty{display:none}
 #history button{border:0;padding:0;background:transparent;color:inherit;text-decoration:underline}
 #history button[aria-pressed="true"]{font-weight:bold}
 </style>
 <header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
 <header><h1>Checking</h1><label>Forecast through <input id="end" type="date" max="9999-12-31" required></label></header>
+<p id="opening-source">Forecast opening source · Default checking fixture</p>
+<p><a href="#workbook-preview">Preview a synthetic workbook</a></p>
 <section aria-live="polite"></section>
 <small><label>Cash reserve ($) <input id="reserve" type="number" min="0" max="99999999" step=".01" value="1000" required></label> · The highlighted balances mark the forecast low.</small>
 <form id="entry-form"><input aria-label="Date" type="date" max="9999-12-31" required id="day">
@@ -34,13 +40,33 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <input aria-label="Signed amount" id="amount" placeholder="Expense − / income +" type="number" step=".01" required min="-99999999" max="99999999">
 <label><input id="monthly" type="checkbox"> Repeat monthly</label>
 <button>Add entry</button></form>
-<div class="history-nav"><label>Jump to date <input type="date" id="jump"></label>
+<div class="history-nav" id="history-nav"><label>Jump to date <input type="date" id="jump"></label>
 <a href="#forecast" id="today">Today</a></div>
 <form id="history-editor" hidden aria-label="Selected history transaction">
 <label>Description for <span id="selected-date"></span> <input id="history-memo" required maxlength="60" pattern=".*\S.*"></label>
 <button>Save description</button><button type="button" id="earlier">Move up</button>
 <button type="button" id="later">Move down</button><button type="button" id="undo-history" disabled>Undo</button></form>
 <article id="register" tabindex="0" aria-label="Checking register"><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody id="history"></tbody><tbody id="forecast"></tbody></table></article>
+<aside id="workbook-preview" aria-labelledby="workbook-heading">
+<h2 id="workbook-heading">Workbook preview</h2>
+<label for="fixture">Synthetic fixture</label>
+<select id="fixture" disabled>
+  <option value="forecast">Reconciled Lantern sample</option>
+  <option value="discrepant">Opening differs by five cents</option>
+  <option value="balanced">Reconciled opening beyond forecast range</option>
+</select>
+<p id="result" role="status"></p>
+<dl>
+  <dt>Period</dt><dd id="period"></dd>
+  <dt>Reviewed opening</dt><dd id="opening"></dd>
+  <dt>Reconstructed closing</dt><dd id="closing"></dd>
+  <dt>Expected next opening</dt><dd id="expected"></dd>
+  <dt>Discrepancy</dt><dd id="discrepancy"></dd>
+</dl>
+<p>A new forecast starts January 1 after the reviewed close with the demo forecast entries.</p>
+<button type="button" id="load-workbook">Load workbook opening</button>
+<p id="workbook-load-status" role="status"></p>
+</aside>
 <aside aria-labelledby="restaurant-heading">
 <h2 id="restaurant-heading">Fictional restaurant scenario</h2>
 <p>Cut $1,000 in monthly restaurant spending by 50%, starting January 2032.
@@ -49,5 +75,7 @@ The debit falls on the 2nd.</p>
 <label>Scenario through <input id="restaurant-horizon" type="date" max="9999-12-31" value="2033-08-02" required></label>
 <p><output id="restaurant-result" for="restaurant-target restaurant-horizon" aria-live="polite"></output></p>
 </aside>
+<script src="exact-usd.js"></script><script src="workbook-preview-snapshots.js"></script>
+<script src="workbook-preview.js"></script><script src="workbook-forecast-opening.js"></script>
 <script src="ledger.js"></script><script src="recurrence.js"></script><script src="app.js"></script><script src="history.js"></script>
 <script src="forecast-read.js"></script><script src="forecast-webmcp.js"></script><script src="restaurant-scenario.js"></script></html>

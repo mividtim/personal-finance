@@ -50,6 +50,67 @@ try {
   })
   await fixture.selectOption('balanced')
   await checkReport(balanced)
+  // Use the real root entry point, including a query that cannot supply a balance.
+  await page.clock.setFixedTime(new Date('2030-06-01T12:00:00Z'))
+  await page.goto(new URL('../web/index.html?opening=999999&fixture=forecast', import.meta.url).href)
+  const source = page.locator('#opening-source')
+  const loadStatus = page.locator('#workbook-load-status')
+  const loadOpening = page.getByRole('button', {name: 'Load workbook opening'})
+  const low = page.locator('section strong').first()
+  const openingRow = page.locator('#forecast tr').first()
+  const snapshot = () => page.evaluate(() => ({
+    source: document.querySelector('#opening-source').innerText,
+    summary: document.querySelector('section').innerText,
+    rows: [...document.querySelectorAll('#forecast tr')].map(row => row.innerText),
+    controls: [...document.querySelectorAll('#day, #end, #reserve, #forecast input, #forecast select')]
+      .map(control => control.value)
+  }))
+
+  assert.equal(await source.innerText(), 'Forecast opening source · Default checking fixture')
+  assert.equal(await openingRow.locator('td').last().innerText(), '$2,900.00')
+  assert.equal(await low.innerText(), '$1,325.00')
+  const initial = await snapshot()
+  await page.getByRole('link', {name: 'Preview a synthetic workbook'}).click()
+  assert.equal(new URL(page.url()).hash, '#workbook-preview')
+  await page.getByRole('heading', {name: 'Workbook preview'}).waitFor()
+  assert.deepEqual(await snapshot(), initial)
+  console.log('Default opening with preview and query present', JSON.stringify(initial))
+
+  async function refuse(expectedState) {
+    for (const [name, reason] of [
+      ['discrepant', 'The workbook is unreconciled.'],
+      ['balanced', 'The workbook balance exceeds the exact cents range.']
+    ]) {
+      await fixture.selectOption(name)
+      await loadOpening.click()
+      assert.equal(await loadStatus.isVisible(), true)
+      const message = await loadStatus.innerText()
+      assert.equal(message, 'Forecast opening refused. ' + reason)
+      const observed = await snapshot()
+      assert.deepEqual(observed, expectedState)
+      console.log('Refused workbook opening', name, message, JSON.stringify(observed))
+    }
+  }
+  // Refusals must preserve an edited baseline as well as a workbook forecast.
+  await page.getByLabel('Electricity status').selectOption('Scheduled')
+  await refuse(await snapshot())
+  await fixture.selectOption('forecast')
+  assert.equal(await page.locator('#closing').innerText(), '$3,250.07')
+  assert.equal(await page.locator('#expected').innerText(), '$3,250.07')
+  await loadOpening.click()
+  assert.equal(await loadStatus.innerText(), 'Workbook opening loaded for 2033-01-01.')
+  assert.equal(await source.innerText(), 'Forecast opening source · Lantern workbook · reconstructed close on 2032-12-31')
+  assert.deepEqual(await openingRow.locator('td').allTextContents(),
+    ['2033-01-01', 'Opening balance', 'Reconciled', '—', '$3,250.07'])
+  assert.equal(await low.innerText(), '$1,675.07')
+  assert.equal(await page.inputValue('#day'), '2033-01-01')
+  assert.equal(await page.inputValue('#end'), '2033-02-28')
+  const loaded = await snapshot()
+  console.log('Accepted workbook opening', JSON.stringify(loaded))
+  await refuse(loaded)
+  await page.reload()
+  assert.deepEqual(await snapshot(), initial)
+  console.log('Reload restored the default opening and forecast')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
