@@ -462,7 +462,7 @@ try {
   }))
 
   async function assertRefused() {
-    assert.equal(await page.locator('#checkpoint').isDisabled(), true)
+    assert.equal(await page.locator('#checkpoint').evaluate(fieldset => fieldset.disabled), true)
     assert.equal(await opening.inputValue(), '')
     assert.equal(await expected.inputValue(), '')
     assert.equal(await report.isVisible(), false)
@@ -495,7 +495,7 @@ try {
   await assertRefused()
   console.log('PER-49 invalid cashbook and duplicate advisory', JSON.stringify({
     rows: await table(), errors: await errors(), duplicate,
-    checkpointDisabled: await page.locator('#checkpoint').isDisabled(),
+    checkpointDisabled: await page.locator('#checkpoint').evaluate(fieldset => fieldset.disabled),
     isolatedVisible: await isolated.isVisible(), defaultLow: await forecastLow.innerText()
   }))
 
