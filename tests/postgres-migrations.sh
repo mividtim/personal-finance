@@ -35,8 +35,8 @@ BEGIN
       THEN RAISE EXCEPTION 'Missing ledger index, view or trigger'; END IF;
 END $$;
 SQL
-  "${db[@]}" pg_dump -U postgres -d ledger_smoke --schema-only --schema=public |
-    sed -E '/^\\\\(un)?restrict /d' > "$tmp/schema-$pass"
+  "${db[@]}" pg_dump -U postgres -d ledger_smoke --schema-only --schema=public \
+    --restrict-key=LedgerSmokeComparison > "$tmp/schema-$pass"
   echo "Verified ledger objects and constraints after pass $pass"
 done
 diff -u "$tmp/schema-1" "$tmp/schema-2"
