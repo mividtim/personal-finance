@@ -26,10 +26,10 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 #history button[aria-pressed="true"]{font-weight:bold}
 </style>
 <header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
-<header><h1>Checking</h1><label>Forecast through <input id="end" type="date" required></label></header>
+<header><h1>Checking</h1><label>Forecast through <input id="end" type="date" max="9999-12-31" required></label></header>
 <section aria-live="polite"></section>
 <small><label>Cash reserve ($) <input id="reserve" type="number" min="0" max="99999999" step=".01" value="1000" required></label> · The highlighted balances mark the forecast low.</small>
-<form id="entry-form"><input aria-label="Date" type="date" required id="day">
+<form id="entry-form"><input aria-label="Date" type="date" max="9999-12-31" required id="day">
 <input aria-label="Description" id="memo" placeholder="Description" required maxlength="60" pattern=".*\S.*">
 <input aria-label="Signed amount" id="amount" placeholder="Expense − / income +" type="number" step=".01" required min="-99999999" max="99999999">
 <label><input id="monthly" type="checkbox"> Repeat monthly</label>

@@ -90,6 +90,7 @@ $('#reserve').onchange = event => {
 }
 $('#entry-form').onsubmit = event => {
   event.preventDefault()
+  if (!day.reportValidity() || !end.reportValidity()) return
   const entry = {date:day.value, memo:$('#memo').value.trim(), amount:Math.round($('#amount').valueAsNumber*100)}
   if ($('#monthly').checked) {
     Object.assign(entry, {monthly:true, id:'monthly-' + nextSchedule++, start:day.value,
@@ -97,7 +98,7 @@ $('#entry-form').onsubmit = event => {
     $('#monthly').checked = false
   }
   entries.push(entry)
-  if(day.value>end.value || !end.validity.valid) end.value = day.value
+  if (day.value > end.value) end.value = day.value
   through = end.value
   $('#memo').value = $('#amount').value = ''
   render()
