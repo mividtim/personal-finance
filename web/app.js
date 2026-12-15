@@ -1,17 +1,20 @@
 const $ = selector => document.querySelector(selector)
 const money = formatExactUsdCents
 const now = new Date()
+function date(offset, start = now) {
+  return sampleForecastDate(offset, start)
+}
 function defaultHorizon(start) {
   const last = new Date(start)
   last.setMonth(last.getMonth() + 2, 0)
   return date(0, last)
 }
 const end = $('#end'), day = $('#day')
-end.min = day.min = day.value = date(0, now)
+end.min = day.min = day.value = date(0)
 end.value = defaultHorizon(now)
 let entries = sampleForecastEntries(now)
 let opening = 290000
-let openingDay = date(0, now)
+let openingDay = date(0)
 let through = end.value
 let reserve = 100000
 let nextSchedule = 1

@@ -1,4 +1,4 @@
-function date(offset, start) {
+function sampleForecastDate(offset, start) {
   const d = new Date(start)
   d.setHours(12, 0, 0, 0)
   d.setDate(d.getDate() + offset)
@@ -8,10 +8,10 @@ function date(offset, start) {
 
 function sampleForecastEntries(start) {
   return [
-    {date:date(1, start),memo:'Rent',amount:-145000,scheduled:true},
-    {date:date(4, start),memo:'Electricity',amount:-12500},
-    {date:date(6, start),memo:'Paycheck',amount:225000},
-    {date:date(12, start),memo:'Internet',amount:-6900}
+    {date:sampleForecastDate(1, start),memo:'Rent',amount:-145000,scheduled:true},
+    {date:sampleForecastDate(4, start),memo:'Electricity',amount:-12500},
+    {date:sampleForecastDate(6, start),memo:'Paycheck',amount:225000},
+    {date:sampleForecastDate(12, start),memo:'Internet',amount:-6900}
   ]
 }
 
