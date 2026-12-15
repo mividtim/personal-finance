@@ -1,6 +1,6 @@
 # Functional verification gate
 
-The gatekeeper judges whether the implementer actually exercised the change.
+A fresh ephemeral reviewer, separate from the implementer, judges whether the implementer actually exercised the change.
 A green pipeline alone cannot establish that fact.
 
 For each acceptance criterion supply the revision, environment, synthetic starting
@@ -8,10 +8,19 @@ state, actions through the real entry point, expected and observed outcomes,
 and reproducible evidence such as a trace or sanitized transcript. Identify mocks,
 skipped paths, failures and the boundary between manual and automated checks.
 
+If local Chromium is unavailable, record where local execution stopped. A hosted
+run may supply browser evidence. Record the full PR head SHA checked out by the
+runner, OS, Node and Chromium versions, setup steps and exact browser command.
+Link the run and its logs or trace showing the register UI being exercised:
+mark an expense scheduled, shorten the horizon and check the low and schedule
+state, show both tied lows, and enter an overdraft and check the shortfall.
+Give expected and observed results for each. A test definition, unit-test
+receipt or green job status alone does not show those interactions.
+
 The gatekeeper compares evidence with the diff, checks that the revision matches,
 looks for bypasses and requests a targeted rerun if evidence is ambiguous.
 Independently reproduce risky behavior. Record pass, changes requested or blocked
-per criterion with reasons. A new revision needs reassessment. Preserve recurring
+per criterion with reasons. A new head requires checks, functional evidence and review for that SHA. Preserve recurring
 lessons without storing personal information. The gatekeeper needs review access
 and a separate identity, with no authority to modify or merge the implementation.
 
@@ -40,5 +49,5 @@ are 812136505f98, 0529ec18a2e1 and 01686466ab49.
   flagged just the two participating accounts on the affected day.
 - npm run verify on the original register stopped before page load because
   macOS denied Chromium Mach port registration. The extended browser test
-  passed syntax validation only. Browser CI has not run. No standalone
+  passed syntax validation only. At the time of this report, browser CI had not run. No standalone
   PostgreSQL server or concurrent transactions tested. Independent review pending.
