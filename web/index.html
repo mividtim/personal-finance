@@ -41,5 +41,12 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <button>Save description</button><button type="button" id="earlier">Move up</button>
 <button type="button" id="later">Move down</button><button type="button" id="undo-history" disabled>Undo</button></form>
 <article id="register" tabindex="0" aria-label="Checking register"><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody id="history"></tbody><tbody id="forecast"></tbody></table></article>
+<aside aria-labelledby="restaurant-heading">
+<h2 id="restaurant-heading">Fictional restaurant scenario</h2>
+<p>Cut $1,000 in monthly restaurant spending by 50%, starting January 2032.
+The debit falls on the 2nd. The cumulative improvement target is $10,000.</p>
+<label>Scenario through <input id="restaurant-horizon" type="date" max="9999-12-31" value="2033-08-02" required></label>
+<p><output id="restaurant-result" for="restaurant-horizon" aria-live="polite"></output></p>
+</aside>
 <script src="ledger.js"></script><script src="recurrence.js"></script><script src="app.js"></script><script src="history.js"></script>
-<script src="forecast-read.js"></script><script src="forecast-webmcp.js"></script></html>
+<script src="forecast-read.js"></script><script src="forecast-webmcp.js"></script><script src="restaurant-scenario.js"></script></html>
