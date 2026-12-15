@@ -22,7 +22,7 @@ function render() {
   $('section').innerHTML = '<div>Forecast low<strong>'+money(minimum)+'</strong></div><div>'+
     (margin<0?'Reserve shortfall':'Safe to spend')+'<strong>'+money(Math.abs(margin))+
     '</strong></div><mark>'+status+'</mark>'
-  const body = $('tbody')
+  const body = $('#forecast')
   body.replaceChildren()
   for (const row of [{date:date(0),memo:'Opening balance',balance:opening},...rows]) {
     const tr = body.insertRow()

@@ -14,6 +14,13 @@ td,th{padding:14px;text-align:left;border-bottom:1px solid #edf0ed;white-space:n
 td:nth-last-child(-n+2),th:nth-last-child(-n+2){text-align:right}
 mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 [data-risk="Below reserve"] mark{background:#ffdfa1}[data-risk="Overdraft"] mark{background:#ffbdb8}
+#register{height:22rem;overflow-anchor:none}
+#register table{table-layout:fixed;min-width:720px}
+#register td,#register th{overflow:hidden;text-overflow:ellipsis}
+#history tr[data-id]{height:40px}
+#history td{padding:0 14px}
+#history .spacer td{padding:0;border:0}
+.history-nav{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin:1rem 0}
 </style>
 <header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
 <header><h1>Checking</h1><label>Forecast through <input id="end" type="date" required></label></header>
@@ -23,5 +30,7 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 <input aria-label="Description" id="memo" placeholder="Description" required maxlength="60" pattern=".*\S.*">
 <input aria-label="Signed amount" id="amount" placeholder="Expense − / income +" type="number" step=".01" required min="-99999999" max="99999999">
 <button>Add entry</button></form>
-<article><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody></tbody></table></article>
-<script src="ledger.js"></script><script src="app.js"></script></html>
+<div class="history-nav"><label>Jump to date <input type="date" id="jump"></label>
+<a href="#forecast" id="today">Today</a></div>
+<article id="register" tabindex="0" aria-label="Checking register"><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody id="history"></tbody><tbody id="forecast"></tbody></table></article>
+<script src="ledger.js"></script><script src="app.js"></script><script src="history.js"></script></html>
