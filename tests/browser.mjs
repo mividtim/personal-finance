@@ -1,5 +1,6 @@
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
+import {checkForecastSnapshots} from './forecast-snapshot-browser.mjs'
 const browser = await chromium.launch()
 try {
   const page = await browser.newPage()
@@ -201,6 +202,7 @@ try {
   assert.match(await summary(), /Safe to spend\s*\$55\.00/)
   assert.deepEqual(await balances(), previousBalances)
   console.log('Date and horizon accept 9999-12-31 and reject year 10000 while preserving the forecast')
+  await checkForecastSnapshots(page)
 } finally { await browser.close() }
 
 if (process.env.GITHUB_ACTIONS === 'true') await import('./webmcp-browser.mjs')
