@@ -30,6 +30,7 @@ let openingDay = date(0)
 let through = end.value
 let reserve = 100000
 let nextSchedule = 1
+let restaurantForecastSource = null
 
 function forecastEntries() {
   return entries.flatMap(entry => {
@@ -88,6 +89,7 @@ function render() {
     value.textContent = money(row.balance)
     cell.append(value)
   }
+  if (restaurantForecastSource) renderRestaurantScenario()
 }
 end.onchange = () => {
   if (!end.reportValidity()) return
@@ -129,6 +131,8 @@ $('#load-workbook').onclick = () => {
 
   const start = new Date(candidate.day + 'T12:00:00')
   const nextEntries = sampleForecastEntries(start)
+  const isLantern = workbookFixture.value === 'forecast'
+  if (isLantern) nextEntries.push(...lanternRestaurantEntries.map(entry => ({...entry})))
   const nextThrough = defaultHorizon(start)
   try {
     const {margin} = project(candidate.cents, nextEntries, nextThrough, reserve)
@@ -142,6 +146,7 @@ $('#load-workbook').onclick = () => {
   opening = candidate.cents
   openingDay = candidate.day
   entries = nextEntries
+  restaurantForecastSource = isLantern ? candidate.source : null
   through = end.value = nextThrough
   end.min = day.min = day.value = openingDay
   $('#memo').value = $('#amount').value = ''

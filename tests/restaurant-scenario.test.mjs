@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {expandMonthly} from '../web/recurrence.mjs'
 import project from '../web/ledger.js'
+import lanternRestaurantEntries from '../web/lantern-forecast.js'
 import scenario from '../web/restaurant-scenario.js'
 
 const {restaurantDebit, restaurantScenario, parseRestaurantTarget} = scenario
@@ -45,4 +46,37 @@ test('a $9,500 target is first reached on the nineteenth debit', () => {
   assert.equal(restaurantScenario('2033-08-02', cents).firstTargetDate, '2033-07-02')
   assert.equal(restaurantScenario('2033-07-02').firstTargetDate, null)
   assert.throws(() => restaurantScenario('2033-07-02', 0), RangeError)
+})
+
+test('Lantern comparison projects tagged debits in exact cents without changing the baseline', () => {
+  const entries = Object.freeze([
+    Object.freeze({date:'2033-01-02', amount:-145000}),
+    ...lanternRestaurantEntries.map(entry => Object.freeze({...entry}))
+  ])
+  const {rows} = project(325007, entries, '2033-02-28')
+  const baseline = Object.freeze(rows.map(Object.freeze))
+  const compare = target => scenario.compareRestaurantForecast(325007, baseline, target)
+
+  assert.deepEqual(compare(25000), {
+    baselineEnd: 130006n, scenarioEnd: 155006n, cumulativeSavings: 25000n,
+    monthlySavings: [['2033-01', 10000n], ['2033-02', 15000n]],
+    firstTargetDate: '2033-02-08', eligibleCount: 2
+  })
+  assert.equal(compare(10000).firstTargetDate, '2033-01-08')
+  assert.equal(compare(25001).firstTargetDate, null)
+  assert.deepEqual(project(325007, entries, '2033-02-28').rows, baseline)
+})
+
+test('missing category, other categories and tagged credits produce no savings', () => {
+  const {rows} = project(1000, [
+    {date:'2033-01-01', memo:'Restaurant', amount:-300},
+    {date:'2033-01-01', category:'groceries', amount:-200},
+    {date:'2033-01-01', category:'restaurant', amount:100}
+  ], '2033-01-01')
+  const expected = {
+    baselineEnd: 600n, scenarioEnd: 600n, cumulativeSavings: 0n,
+    monthlySavings: [], firstTargetDate: null, eligibleCount: 0
+  }
+  assert.deepEqual(scenario.compareRestaurantForecast(1000, rows, 1), expected)
+  assert.deepEqual(scenario.compareRestaurantForecast(600, [], 1), expected)
 })
