@@ -10,7 +10,9 @@ Never request production credentials. Keep financial records, screenshots of
 real accounts, source IDs, tokens and personal configuration outside this tree,
 issue trackers, CI, agent memory and logs. Review staged content before sharing.
 
-Run npm test and exercise the actual changed surface locally. Record observed
-results and limitations per docs/verification.md. Never self-approve. A reviewer
-checks the code separately. Until an independently authorized gatekeeper exists,
-leave the verification decision pending for a human.
+Run npm test and exercise the actual changed surface. If local Chromium is
+unavailable, follow the hosted evidence requirements in docs/verification.md.
+Before an ordinary protected merge, a fresh ephemeral reviewer separate from
+the implementer must review the exact PR head and pass each acceptance criterion.
+Never self-approve. If independent review is unavailable, keep the gate pending.
+All required GitHub checks and approvals still apply.
