@@ -69,13 +69,14 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 </aside>
 <aside aria-labelledby="restaurant-heading">
 <h2 id="restaurant-heading">Fictional restaurant scenario</h2>
-<p>Cut $1,000 in monthly restaurant spending by 50%, starting January 2032.
+<p id="restaurant-example">Cut $1,000 in monthly restaurant spending by 50%, starting January 2032.
 The debit falls on the 2nd.</p>
 <label>Cumulative improvement target ($) <input id="restaurant-target" inputmode="decimal" value="10000" required></label>
-<label>Scenario through <input id="restaurant-horizon" type="date" max="9999-12-31" value="2033-08-02" required></label>
+<label id="restaurant-example-horizon">Scenario through <input id="restaurant-horizon" type="date" max="9999-12-31" value="2033-08-02" required></label>
+<p id="restaurant-forecast-period" hidden></p>
 <p><output id="restaurant-result" for="restaurant-target restaurant-horizon" aria-live="polite"></output></p>
 </aside>
 <script src="exact-usd.js"></script><script src="workbook-preview-snapshots.js"></script>
 <script src="workbook-preview.js"></script><script src="workbook-forecast-opening.js"></script>
-<script src="ledger.js"></script><script src="recurrence.js"></script><script src="app.js"></script><script src="history.js"></script>
+<script src="ledger.js"></script><script src="recurrence.js"></script><script src="lantern-forecast.js"></script><script src="app.js"></script><script src="history.js"></script>
 <script src="forecast-read.js"></script><script src="forecast-webmcp.js"></script><script src="restaurant-scenario.js"></script></html>

@@ -32,21 +32,69 @@ function restaurantScenario(through, targetCents = restaurantTarget) {
   return {monthlyReduction, improvement, firstTargetDate}
 }
 
+// Rows come from the baseline projection in chronological order. Keep differences
+// in bigint cents so the scenario and cumulative savings stay exact.
+function compareRestaurantForecast(openingCents, baselineRows, targetCents) {
+  let cumulativeSavings = 0n
+  let firstTargetDate = null
+  let eligibleCount = 0
+  const monthlySavings = new Map()
+  for (const row of baselineRows) {
+    if (row.category !== 'restaurant' || row.amount >= 0) continue
+    eligibleCount++
+    // Round the savings down to a whole cent on each debit.
+    const savings = -BigInt(row.amount) / 2n
+    const month = row.date.slice(0, 7)
+    monthlySavings.set(month, (monthlySavings.get(month) ?? 0n) + savings)
+    cumulativeSavings += savings
+    if (firstTargetDate === null && cumulativeSavings >= BigInt(targetCents)) {
+      firstTargetDate = row.date
+    }
+  }
+  const baselineEnd = BigInt(baselineRows.at(-1)?.balance ?? openingCents)
+  return {
+    baselineEnd, scenarioEnd: baselineEnd + cumulativeSavings, cumulativeSavings,
+    monthlySavings: [...monthlySavings], firstTargetDate, eligibleCount
+  }
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = {restaurantDebit, restaurantScenario, parseRestaurantTarget}
+  module.exports = {restaurantDebit, restaurantScenario, parseRestaurantTarget, compareRestaurantForecast}
 } else {
+  const period = document.querySelector('#restaurant-forecast-period')
+  const example = document.querySelector('#restaurant-example')
+  const exampleHorizon = document.querySelector('#restaurant-example-horizon')
   const horizon = document.querySelector('#restaurant-horizon')
   const target = document.querySelector('#restaurant-target')
   const result = document.querySelector('#restaurant-result')
-  function renderRestaurantScenario() {
+  globalThis.renderRestaurantScenario = () => {
+    const linked = restaurantForecastSource !== null
+    example.hidden = exampleHorizon.hidden = linked
+    period.hidden = !linked
+    if (linked) {
+      period.textContent = `${restaurantForecastSource}. Forecast ${openingDay} through ${through}. Cut tagged fictional restaurant debits by 50%, rounding savings down to whole cents per debit.`
+    }
     const targetCents = parseRestaurantTarget(target.value)
     const targetError = targetCents === null
       ? 'Enter a target from $0.01 to $90,071,992,547,409.91 using digits and up to two decimal places.'
       : ''
     target.setCustomValidity(targetError)
-    const horizonError = horizon.validity.valid ? '' : 'Enter a scenario date through 9999-12-31.'
+    const horizonError = linked || horizon.validity.valid ? '' : 'Enter a scenario date through 9999-12-31.'
     if (targetError || horizonError) {
       result.textContent = [targetError, horizonError].filter(Boolean).join(' ')
+      return
+    }
+    if (linked) {
+      const {rows} = project(opening, forecastEntries(), through, reserve)
+      const comparison = compareRestaurantForecast(opening, rows, targetCents)
+      const monthly = comparison.eligibleCount
+        ? 'Monthly improvement (other months $0.00) · ' + comparison.monthlySavings
+          .map(([month, savings]) => `${month} ${money(savings)}`).join(', ') + '.'
+        : 'No eligible tagged fictional restaurant debits in this forecast period.'
+      const targetStatus = comparison.firstTargetDate
+        ? `First reaches ${money(targetCents)} on ${comparison.firstTargetDate}.`
+        : `Target not reached through ${through}.`
+      result.textContent = `Baseline end balance ${money(comparison.baselineEnd)}. Scenario end balance ${money(comparison.scenarioEnd)}. Cumulative savings ${money(comparison.cumulativeSavings)}. ${monthly} ${targetStatus}`
       return
     }
     const {monthlyReduction, improvement, firstTargetDate} = restaurantScenario(horizon.value, targetCents)
