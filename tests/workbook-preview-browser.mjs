@@ -218,6 +218,64 @@ try {
   assert.equal(await restaurantResult.innerText(), standalone)
   assert.equal(await cashRisk.isVisible(), false)
   console.log('Reload restored the default opening and forecast')
+  // Substitute only the synthetic entry source. Use the normal workbook load,
+  // horizon, occurrence editor and what-if rendering with the reconciled opening.
+  await page.evaluate(() => {
+    lanternForecastEntries = () => [
+      {date: '2033-12-30', memo: 'Fictional restaurant visit', amount: -301},
+      {date: '2033-12-30', memo: 'Fictional restaurant refund', amount: 101, category: 'restaurant'},
+      {monthly: true, id: 'recurring-dinner', start: '2033-12-31', memo: 'Recurring dinner',
+        amount: -105, category: 'restaurant', overrides: {}, states: new Map()}
+    ]
+  })
+  await fixture.selectOption('forecast')
+  await loadOpening.click()
+  assert.equal(await loadStatus.innerText(), 'Workbook opening loaded for 2033-01-01.')
+  await reserve.fill('3250')
+  await reserve.dispatchEvent('change')
+  await forecastHorizon.fill('2033-12-30')
+  await forecastHorizon.dispatchEvent('change')
+  await scenarioTarget.fill('1.57')
+  const noEligible = await restaurantResult.innerText()
+  assert.equal(noEligible, 'Baseline end balance $3,248.07. Scenario end balance $3,248.07. Cumulative savings $0.00. No eligible tagged fictional restaurant debits in this forecast period. Target not reached through 2033-12-30.')
+  console.log('Recurring Chromium ineligible description lookalike and tagged credit', noEligible)
+
+  await forecastHorizon.fill('2034-02-28')
+  await forecastHorizon.dispatchEvent('change')
+  const januaryAmount = page.getByLabel('Recurring dinner amount for 2034-01-31')
+  await januaryAmount.fill('-2.11')
+  await januaryAmount.press('Tab')
+  const amounts = await page.locator('#forecast input').evaluateAll(inputs =>
+    inputs.map(input => [input.getAttribute('aria-label'), input.value]))
+  assert.deepEqual(amounts, [
+    ['Recurring dinner amount for 2033-12-31', '-1.05'],
+    ['Recurring dinner amount for 2034-01-31', '-2.11'],
+    ['Recurring dinner amount for 2034-02-28', '-1.05']
+  ])
+  const recurringRisk = await cashRisk.innerText()
+  const recurringResult = await restaurantResult.innerText()
+  assert.equal(recurringRisk, 'Baseline lowest cash $3,243.86 on 2034-02-28, reserve margin -$6.14. Scenario lowest cash $3,245.95 on 2034-02-28, reserve margin -$4.05.')
+  assert.equal(recurringResult, 'Baseline end balance $3,243.86. Scenario end balance $3,245.95. Cumulative savings $2.09. Monthly improvement (other months $0.00) · 2033-12 $0.52, 2034-01 $1.05, 2034-02 $0.52. First reaches $1.57 on 2034-01-31.')
+  const recurringBaseline = await snapshot()
+  await scenarioTarget.fill('2.10')
+  assert.match(await restaurantResult.innerText(), /Target not reached through 2034-02-28\.$/)
+  await scenarioTarget.fill('1.57')
+  assert.deepEqual(await snapshot(), recurringBaseline)
+  console.log('Recurring Chromium year and month boundary with January override',
+    JSON.stringify(amounts), recurringResult, recurringRisk, 'Baseline unchanged on target edits.')
+  await refuse(recurringBaseline)
+  assert.equal(await restaurantResult.innerText(), recurringResult)
+  assert.equal(await cashRisk.innerText(), recurringRisk)
+  console.log('Recurring Chromium refused openings preserved scenario', recurringResult, recurringRisk)
+
+  const februaryAmount = page.getByLabel('Recurring dinner amount for 2034-02-28')
+  await februaryAmount.fill('1.05')
+  await februaryAmount.press('Tab')
+  const creditResult = await restaurantResult.innerText()
+  const creditRisk = await cashRisk.innerText()
+  assert.equal(creditResult, 'Baseline end balance $3,245.96. Scenario end balance $3,247.53. Cumulative savings $1.57. Monthly improvement (other months $0.00) · 2033-12 $0.52, 2034-01 $1.05. First reaches $1.57 on 2034-01-31.')
+  assert.equal(creditRisk, 'Baseline lowest cash $3,244.91 on 2034-01-31, reserve margin -$5.09. Scenario lowest cash $3,246.48 on 2034-01-31, reserve margin -$3.52.')
+  console.log('Recurring Chromium excluded positive occurrence override', creditResult, creditRisk)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

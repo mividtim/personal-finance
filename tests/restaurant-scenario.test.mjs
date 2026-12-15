@@ -96,3 +96,42 @@ test('cash lows use posting order and retain the earliest date on ties', () => {
   assert.deepEqual(comparison.baselineLow, {cents: 200n, date: '2033-01-02'})
   assert.deepEqual(comparison.scenarioLow, {cents: 700n, date: '2033-01-02'})
 })
+
+test('tagged monthly debits use exact overridden amounts across New Year', () => {
+  const schedule = Object.freeze({id: 'dining', start: '2033-12-31', amount: -105, category: 'restaurant'})
+  const through = '2034-02-28'
+  const entries = [
+    {date: '2033-12-30', memo: 'Restaurant', amount: -301},
+    {date: '2033-12-30', category: 'restaurant', amount: 101}
+  ]
+  const overrides = Object.freeze({'2034-01-31': -211})
+  const occurrences = expandMonthly(schedule, schedule.start, through, overrides)
+  assert.deepEqual(occurrences.map(({date, amount, category}) => [date, amount, category]), [
+    ['2033-12-31', -105, 'restaurant'],
+    ['2034-01-31', -211, 'restaurant'],
+    ['2034-02-28', -105, 'restaurant']
+  ])
+  const compare = (additionalEntries, end = through) => scenario.compareRestaurantForecast(
+    325007, project(325007, [...entries, ...additionalEntries], end).rows, 157
+  )
+  assert.deepEqual(compare(occurrences), {
+    baselineEnd: 324386n, scenarioEnd: 324595n, cumulativeSavings: 209n,
+    monthlySavings: [['2033-12', 52n], ['2034-01', 105n], ['2034-02', 52n]],
+    firstTargetDate: '2034-01-31', eligibleCount: 3,
+    baselineLow: {date: '2034-02-28', cents: 324386n},
+    scenarioLow: {date: '2034-02-28', cents: 324595n}
+  })
+  assert.deepEqual(compare(occurrences, '2033-12-30'), {
+    baselineEnd: 324807n, scenarioEnd: 324807n, cumulativeSavings: 0n,
+    monthlySavings: [], firstTargetDate: null, eligibleCount: 0,
+    baselineLow: {date: '2033-12-30', cents: 324706n},
+    scenarioLow: {date: '2033-12-30', cents: 324706n}
+  })
+  const [credit] = expandMonthly(schedule, through, through, {[through]: 105})
+  assert.equal(credit.category, 'restaurant')
+  const comparison = compare([...occurrences.slice(0, 2), credit])
+  assert.deepEqual(comparison.monthlySavings, [['2033-12', 52n], ['2034-01', 105n]])
+  assert.equal(comparison.baselineEnd, 324596n)
+  assert.equal(comparison.scenarioEnd, 324753n)
+  assert.equal(comparison.eligibleCount, 2)
+})
