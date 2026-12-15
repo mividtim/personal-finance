@@ -215,6 +215,8 @@ try {
   const beforeScenario = await baseline()
   const result = page.locator('#restaurant-result')
   const horizon = page.getByLabel('Scenario through')
+  const scenarioTarget = page.getByLabel('Cumulative improvement target ($)')
+  assert.equal(await scenarioTarget.inputValue(), '10000')
   assert.equal(await horizon.inputValue(), '2033-08-02')
   assert.equal(await result.isVisible(), true)
   assert.equal(await result.innerText(), '$500.00 less per month. First reaches $10,000.00 on 2033-08-02.')
@@ -224,8 +226,37 @@ try {
   console.log('Restaurant scenario through', await horizon.inputValue(), await result.innerText())
   await horizon.fill('2033-08-02')
   assert.equal(await result.innerText(), '$500.00 less per month. First reaches $10,000.00 on 2033-08-02.')
+  const editedResult = '$500.00 less per month. First reaches $9,500.00 on 2033-07-02.'
+  await scenarioTarget.fill('9500')
+  assert.equal(await result.innerText(), editedResult)
+  console.log('Restaurant edited target', await scenarioTarget.inputValue(), await result.innerText())
+
+  for (const value of ['', '0', '-1', 'abc', '9500.001', '90071992547409.92']) {
+    await scenarioTarget.fill(value)
+    assert.match(await result.innerText(), /^Enter a target .* up to two decimal places\.$/)
+    assert.deepEqual(await baseline(), beforeScenario)
+    console.log('Restaurant invalid target', JSON.stringify(value), await result.innerText())
+  }
+  await scenarioTarget.fill('9500')
+  assert.equal(await result.innerText(), editedResult)
+  console.log('Restaurant target recovery', await result.innerText())
+
+  await horizon.fill('')
+  assert.equal(await result.innerText(), 'Enter a scenario date through 9999-12-31.')
+  console.log('Restaurant blank horizon', await result.innerText())
+  await horizon.evaluate(control => { control.value = '10000-01-01' })
+  await horizon.dispatchEvent('input')
+  assert.equal(await result.innerText(), 'Enter a scenario date through 9999-12-31.')
   assert.deepEqual(await baseline(), beforeScenario)
-  console.log('Restaurant scenario restored the reached result. Register, forecast summary and baseline controls unchanged.')
+  console.log('Restaurant out-of-range horizon', await horizon.inputValue(), await result.innerText())
+  await horizon.fill('2033-08-02')
+  assert.equal(await result.innerText(), editedResult)
+  console.log('Restaurant horizon recovery', await result.innerText())
+
+  await scenarioTarget.fill('10000')
+  assert.equal(await result.innerText(), '$500.00 less per month. First reaches $10,000.00 on 2033-08-02.')
+  assert.deepEqual(await baseline(), beforeScenario)
+  console.log('Restaurant default restored. Register, forecast summary and baseline controls unchanged.', await result.innerText())
   if (process.env.GITHUB_ACTIONS === 'true') {
     console.log('Restaurant browser evidence', execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim(),
       process.platform, release(), process.version, 'Chromium', browser.version(), 'npm run verify', page.url())
