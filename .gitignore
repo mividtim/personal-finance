@@ -1,0 +1,15 @@
+node_modules/
+.env*
+*.db*
+*.sqlite*
+*.sql
+!db/*.sql
+*.csv
+*.xlsx
+*.pem
+*.key
+*.log
+private/
+data/
+artifacts/
+.DS_Store
