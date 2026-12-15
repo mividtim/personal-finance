@@ -39,22 +39,30 @@ function compareRestaurantForecast(openingCents, baselineRows, targetCents) {
   let firstTargetDate = null
   let eligibleCount = 0
   const monthlySavings = new Map()
+  // The opening precedes all postings. A strict comparison keeps the first low.
+  let baselineLow = {cents: BigInt(openingCents), date: null}
+  let scenarioLow = baselineLow
   for (const row of baselineRows) {
-    if (row.category !== 'restaurant' || row.amount >= 0) continue
-    eligibleCount++
-    // Round the savings down to a whole cent on each debit.
-    const savings = -BigInt(row.amount) / 2n
-    const month = row.date.slice(0, 7)
-    monthlySavings.set(month, (monthlySavings.get(month) ?? 0n) + savings)
-    cumulativeSavings += savings
-    if (firstTargetDate === null && cumulativeSavings >= BigInt(targetCents)) {
-      firstTargetDate = row.date
+    if (row.category === 'restaurant' && row.amount < 0) {
+      eligibleCount++
+      // Round the savings down to a whole cent on each debit.
+      const savings = -BigInt(row.amount) / 2n
+      const month = row.date.slice(0, 7)
+      monthlySavings.set(month, (monthlySavings.get(month) ?? 0n) + savings)
+      cumulativeSavings += savings
+      if (targetCents !== null && firstTargetDate === null && cumulativeSavings >= BigInt(targetCents)) {
+        firstTargetDate = row.date
+      }
     }
+    const baselineCents = BigInt(row.balance)
+    const scenarioCents = baselineCents + cumulativeSavings
+    if (baselineCents < baselineLow.cents) baselineLow = {cents: baselineCents, date: row.date}
+    if (scenarioCents < scenarioLow.cents) scenarioLow = {cents: scenarioCents, date: row.date}
   }
   const baselineEnd = BigInt(baselineRows.at(-1)?.balance ?? openingCents)
   return {
     baselineEnd, scenarioEnd: baselineEnd + cumulativeSavings, cumulativeSavings,
-    monthlySavings: [...monthlySavings], firstTargetDate, eligibleCount
+    monthlySavings: [...monthlySavings], firstTargetDate, eligibleCount, baselineLow, scenarioLow
   }
 }
 
@@ -67,10 +75,13 @@ if (typeof module !== 'undefined') {
   const horizon = document.querySelector('#restaurant-horizon')
   const target = document.querySelector('#restaurant-target')
   const result = document.querySelector('#restaurant-result')
+  const cashRisk = document.querySelector('#restaurant-cash-risk')
+  const describeLow = ({cents, date}) =>
+    `lowest cash ${money(cents)} on ${date ?? openingDay}${date === null ? ' (opening)' : ''}, reserve margin ${money(cents - BigInt(reserve))}.`
   globalThis.renderRestaurantScenario = () => {
     const linked = restaurantForecastSource !== null
     example.hidden = exampleHorizon.hidden = linked
-    period.hidden = !linked
+    period.hidden = cashRisk.hidden = !linked
     if (linked) {
       period.textContent = `${restaurantForecastSource}. Forecast ${openingDay} through ${through}. Cut tagged fictional restaurant debits by 50%, rounding savings down to whole cents per debit.`
     }
@@ -80,13 +91,17 @@ if (typeof module !== 'undefined') {
       : ''
     target.setCustomValidity(targetError)
     const horizonError = linked || horizon.validity.valid ? '' : 'Enter a scenario date through 9999-12-31.'
+    let comparison
+    if (linked) {
+      const {rows} = project(opening, forecastEntries(), through, reserve)
+      comparison = compareRestaurantForecast(opening, rows, targetCents)
+      cashRisk.textContent = `Baseline ${describeLow(comparison.baselineLow)} Scenario ${describeLow(comparison.scenarioLow)}`
+    }
     if (targetError || horizonError) {
       result.textContent = [targetError, horizonError].filter(Boolean).join(' ')
       return
     }
     if (linked) {
-      const {rows} = project(opening, forecastEntries(), through, reserve)
-      const comparison = compareRestaurantForecast(opening, rows, targetCents)
       const monthly = comparison.eligibleCount
         ? 'Monthly improvement (other months $0.00) · ' + comparison.monthlySavings
           .map(([month, savings]) => `${month} ${money(savings)}`).join(', ') + '.'
