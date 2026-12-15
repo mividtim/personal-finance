@@ -109,7 +109,34 @@
   const errorList = document.querySelector('#errors')
   const tableBody = document.querySelector('tbody')
   const tableRegion = document.querySelector('.table-scroll')
+  const checkpoint = document.querySelector('#checkpoint')
+  const account = document.querySelector('#account')
+  const opening = document.querySelector('#opening')
+  const expected = document.querySelector('#expected')
+  const reconciliationResult = document.querySelector('#reconciliation-result')
+  const report = document.querySelector('#reconciliation-report')
+  const calculated = document.querySelector('#calculated')
+  const discrepancy = document.querySelector('#discrepancy')
+  let parsed = {}
   let selection = 0
+
+  function renderReconciliation() {
+    const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
+    report.hidden = Boolean(outcome.message)
+    reconciliationResult.textContent = outcome.message ||
+      (outcome.discrepancy === 0n ? 'Balances match.' : 'Balances differ.')
+    calculated.textContent = outcome.calculated?.toString() ?? ''
+    discrepancy.textContent = outcome.discrepancy === undefined ? '' :
+      (outcome.discrepancy > 0n ? '+' : '') + outcome.discrepancy
+  }
+
+  account.addEventListener('change', () => {
+    opening.value = ''
+    expected.value = ''
+    renderReconciliation()
+  })
+  opening.addEventListener('input', renderReconciliation)
+  expected.addEventListener('input', renderReconciliation)
 
   function render({ message, rows = [], errors = [] }) {
     result.textContent = message
@@ -125,6 +152,16 @@
       return tr
     }))
     tableRegion.hidden = rows.length === 0
+    parsed = { rows, errors }
+    checkpoint.disabled = errors.length > 0 || rows.length === 0
+    account.replaceChildren()
+    account.add(new Option('Choose an account', ''))
+    if (!checkpoint.disabled) {
+      for (const name of new Set(rows.map(row => row[2]))) account.add(new Option(name, name))
+    }
+    opening.value = ''
+    expected.value = ''
+    renderReconciliation()
   }
 
   sampleButton.addEventListener('click', () => {

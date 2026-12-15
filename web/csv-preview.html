@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Fictional CSV preview</title>
   <link rel="stylesheet" href="csv-preview.css">
+  <script defer src="csv-reconciliation.js"></script>
   <script defer src="csv-preview.js"></script>
 </head>
 <body>
@@ -23,7 +24,7 @@
       <p>Use a calendar date in YYYY-MM-DD format and nonblank account and description cells. Amounts use a period and exactly two decimal places, with an optional leading + or -. For example, -12.34 becomes -1234 cents. The range is ±9,007,199,254,740,991 cents.</p>
     </details>
     <h2>Preview results</h2>
-    <p id="result" role="status">Choose a file or preview the sample.</p>
+    <p id="result" role="status" aria-label="Preview status">Choose a file or preview the sample.</p>
     <ul id="errors" aria-label="Row errors" hidden></ul>
     <div class="table-scroll" role="region" aria-label="Valid rows" tabindex="0" hidden>
       <table>
@@ -31,6 +32,24 @@
         <tbody></tbody>
       </table>
     </div>
+    <section aria-labelledby="reconciliation-heading">
+      <h2 id="reconciliation-heading">Reconciliation</h2>
+      <p>Choose one account and enter independent synthetic balances for the period covered by its CSV rows. Use exactly two decimal places.</p>
+      <fieldset id="checkpoint" disabled>
+        <legend>Synthetic checkpoint</legend>
+        <p><label for="account">CSV account</label>
+          <select id="account"></select></p>
+        <p><label for="opening">Opening balance</label>
+          <input id="opening" type="text" inputmode="decimal" maxlength="512" autocomplete="off"></p>
+        <p><label for="expected">Expected closing balance</label>
+          <input id="expected" type="text" inputmode="decimal" maxlength="512" autocomplete="off"></p>
+      </fieldset>
+      <p id="reconciliation-result" role="status" aria-label="Reconciliation result">Preview a CSV with valid rows to reconcile.</p>
+      <dl id="reconciliation-report" hidden>
+        <dt>Calculated closing (cents)</dt><dd id="calculated"></dd>
+        <dt>Discrepancy (calculated minus expected, cents)</dt><dd id="discrepancy"></dd>
+      </dl>
+    </section>
   </main>
 </body>
 </html>
