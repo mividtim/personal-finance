@@ -4,10 +4,16 @@
 import {createInterface} from 'node:readline'
 import contract from '../web/forecast-read.js'
 
+import project from '../web/ledger.js'
+import {lanternForecastEntries} from '../web/lantern-forecast.js'
+import {compareRestaurantForecast} from '../web/restaurant-scenario.js'
+import {workbookForecastOpening} from '../web/workbook-forecast-opening.js'
+import snapshots from '../web/workbook-preview-snapshots.js'
+
 const version = '2025-06-18'
 const cents = {type: 'integer', minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER}
 const date = {type: 'string', format: 'date', pattern: '^\\d{4}-\\d{2}-\\d{2}$'}
-const tool = {
+const forecastTool = {
   name: 'read_forecast',
   description: 'Project a supplied register snapshot through an inclusive date. Supply expanded entries in same-day posting order and amounts in integer cents.',
   inputSchema: {
@@ -20,6 +26,48 @@ const tool = {
     }
   },
   annotations: {readOnlyHint: true, openWorldHint: false}
+}
+
+const scenario = 'lantern-restaurant'
+const scenarioThrough = '2033-02-28'
+const scenarioTool = {
+  name: 'read_sample_scenario',
+  description: 'Compare the bundled reconciled Lantern baseline with a 50% reduction in tagged fictional restaurant debits through February 2033.',
+  inputSchema: {
+    type: 'object', required: ['scenario', 'through', 'targetCents'], additionalProperties: false,
+    properties: {
+      scenario: {type: 'string', enum: [scenario]},
+      through: {...date, enum: [scenarioThrough]},
+      targetCents: {...cents, minimum: 1}
+    }
+  },
+  annotations: {readOnlyHint: true, openWorldHint: false}
+}
+
+function readSampleScenario(args) {
+  if (Object.keys(args).some(key => !Object.hasOwn(scenarioTool.inputSchema.properties, key))) {
+    throw TypeError('Unsupported sample scenario argument')
+  }
+  const {scenario: requestedScenario, through, targetCents} = args
+  if (requestedScenario !== scenario) throw RangeError('Unsupported sample scenario')
+  if (through !== scenarioThrough) throw RangeError('Unsupported sample scenario horizon')
+  if (!Number.isSafeInteger(targetCents) || targetCents < 1) {
+    throw RangeError('Expected positive safe integer target cents')
+  }
+
+  const opening = workbookForecastOpening(snapshots.forecast)
+  if (opening.error) throw Error(opening.error)
+  const {rows} = project(opening.cents, lanternForecastEntries(opening.day), through)
+  const comparison = compareRestaurantForecast(opening.cents, rows, targetCents)
+  // The fixed fixture has bounded balances and savings, so these cents are safe JSON integers.
+  return {
+    scenario, openingDay: opening.day, through, targetCents,
+    baselineEndCents: Number(comparison.baselineEnd),
+    scenarioEndCents: Number(comparison.scenarioEnd),
+    cumulativeSavingsCents: Number(comparison.cumulativeSavings),
+    monthlySavings: comparison.monthlySavings.map(([month, savings]) => ({month, cents: Number(savings)})),
+    firstTargetDate: comparison.firstTargetDate
+  }
 }
 
 const forecastLimit = 3
@@ -56,10 +104,10 @@ function handle(message) {
   if (phase !== 'ready') return error(-32002, 'Complete initialization before using tools')
   if (method === 'tools/list') {
     if (params?.cursor !== undefined) return error(-32602, 'Unknown tools cursor')
-    return {result: {tools: [tool]}}
+    return {result: {tools: [forecastTool, scenarioTool]}}
   }
   if (method !== 'tools/call') return error(-32601, 'Method not found')
-  if (params?.name !== tool.name) return error(-32602, 'Unknown forecast tool')
+  if (params?.name !== forecastTool.name && params?.name !== scenarioTool.name) return error(-32602, 'Unknown forecast tool')
   if (!object(params.arguments)) return error(-32602, 'Expected forecast arguments object')
   const now = performance.now()
   while (forecastStarts.length && now - forecastStarts[0] >= forecastIntervalMs) forecastStarts.shift()
@@ -70,11 +118,12 @@ function handle(message) {
   }
   forecastStarts.push(now)
   try {
-    if (Array.isArray(params.arguments.entries) && !params.arguments.entries.every(object)) {
+    const args = params.arguments
+    if (params.name === forecastTool.name && Array.isArray(args.entries) && !args.entries.every(object)) {
       throw TypeError('Each register entry must be an object with date and amount')
     }
-    const forecast = contract.readForecast(params.arguments)
-    return {result: {content: [{type: 'text', text: JSON.stringify(forecast)}]}}
+    const result = params.name === scenarioTool.name ? readSampleScenario(args) : contract.readForecast(args)
+    return {result: {content: [{type: 'text', text: JSON.stringify(result)}]}}
   } catch (cause) {
     if (!(cause instanceof RangeError || cause instanceof TypeError)) throw cause
     return {result: {isError: true, content: [{type: 'text', text: cause.message}]}}

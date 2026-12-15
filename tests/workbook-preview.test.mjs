@@ -53,7 +53,8 @@ test('bundled workbook previews match the normalized and reconciled synthetic fi
   }
   const actual = await readFile(new URL('../web/workbook-preview-snapshots.js', import.meta.url), 'utf8')
   const generated = '// Snapshot parity is checked by tests/workbook-preview.test.mjs.\n' +
-    `const workbookPreviewSnapshots = ${JSON.stringify(snapshots, null, 2)}\n`
+    `const workbookPreviewSnapshots = ${JSON.stringify(snapshots, null, 2)}\n\n` +
+    "if (typeof module !== 'undefined') module.exports = workbookPreviewSnapshots\n"
   assert.equal(actual, generated)
   t.diagnostic(JSON.stringify(snapshots))
 })
