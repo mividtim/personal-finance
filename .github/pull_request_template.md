@@ -1,8 +1,11 @@
 ## Scope and acceptance criteria
 
-## Local verification
-Revision, environment, synthetic inputs, actions, expected and observed results,
-evidence and untested paths. See docs/verification.md.
+## Functional verification
+Record the full tested head SHA, command, environment, synthetic inputs,
+actions, expected and observed results, evidence links and untested paths.
+For hosted Chromium, include the local limitation and scenario evidence
+required by docs/verification.md.
 
-## Independent gatekeeper
-Pending review.
+## Independent evidence review
+Pending. A fresh ephemeral reviewer separate from the implementer records
+the reviewed head SHA and a decision with reasons for each criterion.
