@@ -202,3 +202,5 @@ try {
   assert.deepEqual(await balances(), previousBalances)
   console.log('Date and horizon accept 9999-12-31 and reject year 10000 while preserving the forecast')
 } finally { await browser.close() }
+
+if (process.env.GITHUB_ACTIONS === 'true') await import('./webmcp-browser.mjs')
