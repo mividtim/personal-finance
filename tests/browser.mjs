@@ -26,5 +26,7 @@ try {
   await add('Large expense', '-2400.01')
   assert.equal(await low(), '-$0.01')
   assert.equal(await page.locator('section mark').innerText(), 'Overdraft')
+  const shortfall = page.locator('section > div:visible').filter({hasText: 'Reserve shortfall'})
+  assert.deepEqual((await shortfall.innerText()).trim().split(/\s*\n\s*/), ['Reserve shortfall', '$1,000.01'])
   assert.deepEqual(await page.locator('tbody mark').allTextContents(), ['-$0.01'])
 } finally { await browser.close() }
