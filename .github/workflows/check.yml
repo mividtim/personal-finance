@@ -15,3 +15,22 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run verify
+  postgres-migrations:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: ledger_smoke
+          POSTGRES_PASSWORD: disposable-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ledger_smoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply and verify ledger migrations twice
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/postgres-migrations.sh "$POSTGRES_CONTAINER"
