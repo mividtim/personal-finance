@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checking · Forecast</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f6f2;color:#183d37;font:16px system-ui;margin:5vh auto;padding:0 4%;max-width:1100px}
+header,section,form{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd6cd;padding-bottom:18px}small,label{font-size:14px;color:#45645e}
+section{background:#113f38;color:white;padding:26px;border-radius:14px;margin:20px 0}
+strong{display:block;font-size:clamp(22px,3vw,32px);margin-top:6px}
+input,button,select{font:inherit;padding:9px;border:1px solid #c4d1cb;background:white;color:inherit;border-radius:7px}
+button{background:#176454;color:white;cursor:pointer}form{justify-content:start;gap:8px;margin:18px 0}
+article{overflow:auto;background:white;border-radius:12px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:14px;text-align:left;border-bottom:1px solid #edf0ed;white-space:nowrap}
+td:nth-last-child(-n+2),th:nth-last-child(-n+2){text-align:right}
+mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
+[data-risk="Below reserve"] mark{background:#ffdfa1}[data-risk="Overdraft"] mark{background:#ffbdb8}
+</style>
+<header><b>Personal Finance</b><small>Sample data · Changes reset on reload</small></header>
+<header><h1>Checking</h1><label>Forecast through <input id="end" type="date" required></label></header>
+<section aria-live="polite"></section>
+<small>Reserve $1,000 · The highlighted balances mark the forecast low.</small>
+<form><input aria-label="Date" type="date" required id="day">
+<input aria-label="Description" id="memo" placeholder="Description" required maxlength="60" pattern=".*\S.*">
+<input aria-label="Signed amount" id="amount" placeholder="Expense − / income +" type="number" step=".01" required min="-99999999" max="99999999">
+<button>Add entry</button></form>
+<article><table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th>Change</th><th>Balance</th></tr></thead><tbody></tbody></table></article>
+<script src="ledger.js"></script><script src="app.js"></script></html>
