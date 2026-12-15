@@ -59,7 +59,7 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER transfer_change AFTER INSERT OR UPDATE OR DELETE ON transfers
   FOR EACH ROW EXECUTE FUNCTION invalidate_checkpoints();
-CREATE OR REPLACE FUNCTION invalidate_workbook_checkpoints() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION invalidate_workbook_checkpoints() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP <> 'INSERT' THEN
     UPDATE checkpoints SET needs_review=true WHERE account=OLD.account AND through_day >= OLD.effective;
@@ -68,7 +68,7 @@ BEGIN
     UPDATE checkpoints SET needs_review=true WHERE account=NEW.account AND through_day >= NEW.effective;
   END IF;
   RETURN NULL;
-END $;
+END $$;
 CREATE OR REPLACE TRIGGER workbook_change AFTER INSERT OR UPDATE OR DELETE ON workbook_entries
   FOR EACH ROW EXECUTE FUNCTION invalidate_workbook_checkpoints();
 COMMIT;
