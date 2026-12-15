@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { PGlite } from '@electric-sql/pglite'
+import { normalizeWorksheet } from '../src/workbook-import.ts'
+import { persistWorkbook, reconcileWorkbookYear } from '../src/workbook-ledger.ts'
+
+test('bundled workbook previews match the normalized and reconciled synthetic fixture', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  const migration = await readFile(new URL('../db/001.sql', import.meta.url), 'utf8')
+  await db.exec(migration)
+
+  // Replay the Paper village inputs from workbook-ledger.test.mjs.
+  await db.exec(`
+    INSERT INTO accounts VALUES ('Kite','USD'),('Spool','USD');
+    INSERT INTO checkpoints(account,through_day,balance) VALUES
+      ('Kite','2031-12-30',9007199254740990),('Kite','2032-12-31',0);
+    INSERT INTO transfers(id,source_id,target_id,currency,amount,effective)
+      VALUES ('Thread','Spool','Kite','USD',2,'2032-05-01');
+    UPDATE checkpoints SET needs_review=false;
+  `)
+  const winter = normalizeWorksheet('register', 'Winter', [
+    ['2031-12-31', 'Kite', 'Ribbon', '0.03'],
+    ['2032-01-01', 'Kite', 'Toy sale', '12.50'],
+    ['2032-12-31', 'Kite', 'Paper', '-2.51'],
+    ['2032-12-31', 'Kite', 'Paper', '-2.51']
+  ])
+  const spring = normalizeWorksheet('cashbook', 'Spring', [
+    ['03/01/2032', 'Count', 'Kite', '', '0'],
+    ['01/01/2033', 'Next sale', 'Kite', '', '10']
+  ])
+  assert.deepEqual([...winter.diagnostics, ...spring.diagnostics], [])
+  assert.deepEqual(await persistWorkbook(db, 'Paper village', [...winter.entries, ...spring.entries]),
+    { inserted: 6, unchanged: 0 })
+
+  const snapshots = {
+    balanced: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741743n),
+    discrepant: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741748n)
+  }
+  const actual = await readFile(new URL('../web/workbook-preview-snapshots.js', import.meta.url), 'utf8')
+  const generated = '// Snapshot parity is checked by tests/workbook-preview.test.mjs.\n' +
+    `const workbookPreviewSnapshots = ${JSON.stringify(snapshots, null, 2)}\n`
+  assert.equal(actual, generated)
+  t.diagnostic(JSON.stringify(snapshots))
+})

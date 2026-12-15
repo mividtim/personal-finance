@@ -1,0 +1,95 @@
+:root {
+  color-scheme: light;
+  font: 100%/1.5 system-ui, sans-serif;
+  color: #182b27;
+  background: #eff3ef;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  width: min(42rem, calc(100% - 2rem));
+  margin: clamp(2rem, 8vw, 5rem) auto;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 6vw, 3.5rem);
+  line-height: 1.1;
+  letter-spacing: -.04em;
+}
+
+header p {
+  max-width: 36rem;
+  color: #42564e;
+}
+
+section {
+  margin-top: 2rem;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid #cad6cd;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: .375rem;
+}
+
+select {
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: .375rem .625rem;
+  border: 1px solid #697f74;
+  border-radius: .375rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+select:focus-visible {
+  outline: 3px solid #28654f;
+  outline-offset: 3px;
+}
+
+h2 {
+  margin: 1.5rem 0 .5rem;
+  font-size: 1.25rem;
+}
+
+#result {
+  margin: 0;
+  padding: .75rem;
+  border-radius: .375rem;
+  background: #e3f2e8;
+  color: #174d32;
+  font-weight: 650;
+}
+
+#result[data-state="discrepant"] {
+  background: #fff0da;
+  color: #743507;
+}
+
+dl {
+  margin: 1rem 0 0;
+}
+
+dl div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .125rem 1rem;
+  padding: .625rem 0;
+  border-bottom: 1px solid #e1e8e2;
+}
+
+dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}

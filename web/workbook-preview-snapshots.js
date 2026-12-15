@@ -1,0 +1,19 @@
+// Snapshot parity is checked by tests/workbook-preview.test.mjs.
+const workbookPreviewSnapshots = {
+  "balanced": {
+    "account": "Kite",
+    "year": 2032,
+    "openingMinor": "9007199254740993",
+    "closingMinor": "9007199254741743",
+    "nextOpeningMinor": "9007199254741743",
+    "discrepancyMinor": "0"
+  },
+  "discrepant": {
+    "account": "Kite",
+    "year": 2032,
+    "openingMinor": "9007199254740993",
+    "closingMinor": "9007199254741743",
+    "nextOpeningMinor": "9007199254741748",
+    "discrepancyMinor": "-5"
+  }
+}
