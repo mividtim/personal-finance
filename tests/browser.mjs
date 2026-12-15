@@ -8,6 +8,37 @@ try {
   const page = await browser.newPage()
   await page.goto(new URL('../web/index.html',import.meta.url).href)
   console.log('Environment', process.env.GITHUB_SHA, process.platform, process.version, 'Chromium', browser.version())
+  const home = page.url()
+  const startingPaths = page.getByRole('navigation', {name: 'Start with sample data'})
+  const guidance = await startingPaths.innerText()
+  assert.match(guidance, /fictional data only/i)
+  assert.match(guidance, /browser memory without uploading files/i)
+  assert.match(guidance, /reload to restore the default checking demo/i)
+  assert.match(guidance, /clear isolated forecast.*reload the preview to clear the CSV/is)
+
+  await startingPaths.getByRole('link', {name: 'Preview a synthetic workbook'}).click()
+  assert.equal(page.url(), home + '#workbook-preview')
+  await page.getByRole('heading', {name: 'Workbook preview'}).waitFor()
+  await page.getByRole('button', {name: 'Load workbook opening'}).waitFor()
+  const workbook = page.url()
+  await page.goBack()
+  assert.equal(page.url(), home)
+
+  await startingPaths.getByRole('link', {name: 'Open the offline CSV preview'}).click()
+  await page.getByRole('heading', {name: 'Fictional CSV preview'}).waitFor()
+  await page.getByRole('button', {name: 'Preview fictional sample'}).click()
+  assert.match(await page.getByRole('status', {name: 'Preview status'}).innerText(), /valid, 0 invalid/)
+  const csv = page.url()
+  await page.getByRole('link', {name: 'Return to the bundled demo'}).click()
+  await startingPaths.waitFor()
+  assert.equal(page.url(), home)
+  console.log('PER-46 demo navigation', JSON.stringify({
+    sha: execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim(),
+    os: process.platform, release: release(), node: process.version, chromium: browser.version(),
+    command: 'npm run verify', home, workbook, csv, returnedHome: page.url(),
+    syntheticSamplePreviewed: true, guidance: guidance.replace(/\s+/g, ' ')
+  }))
+
   const low = () => page.locator('section strong').first().innerText()
   assert.equal(await low(),'$1,325.00')
   console.log('Initial forecast low', await low())
