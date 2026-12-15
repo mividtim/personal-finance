@@ -20,10 +20,10 @@ let reserve = 100000
 let nextSchedule = 1
 let restaurantForecastSource = null
 
-function forecastEntries() {
-  return entries.flatMap(entry => {
+function forecastEntries(sourceEntries = entries, from = openingDay, until = through) {
+  return sourceEntries.flatMap(entry => {
     if (!entry.monthly) return [{...entry, source: entry}]
-    return expandMonthly(entry, openingDay, through, entry.overrides).map(row => ({
+    return expandMonthly(entry, from, until, entry.overrides).map(row => ({
       ...row, memo: entry.memo, scheduled: entry.states.get(row.id) ?? false, entry
     }))
   })
@@ -122,7 +122,7 @@ $('#load-workbook').onclick = () => {
   const nextEntries = isLantern ? lanternForecastEntries(candidate.day) : sampleForecastEntries(start)
   const nextThrough = defaultHorizon(start)
   try {
-    const {margin} = project(candidate.cents, nextEntries, nextThrough, reserve)
+    const {margin} = project(candidate.cents, forecastEntries(nextEntries, candidate.day, nextThrough), nextThrough, reserve)
     if (!Number.isSafeInteger(margin)) throw RangeError('Invalid cents')
   } catch (error) {
     if (!(error instanceof RangeError)) throw error
