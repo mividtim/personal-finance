@@ -102,11 +102,23 @@
     return { message: rows.length + ' valid, ' + errors.length + ' invalid.', rows, errors }
   }
 
+  function duplicateRecords(rows) {
+    const groups = new Map()
+    for (const [record, date, account, description, cents] of rows) {
+      const key = JSON.stringify([date, account, description, cents])
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(record)
+    }
+    return [...groups.values()].filter(records => records.length > 1)
+  }
+
   const input = document.querySelector('#file')
   const sampleButton = document.querySelector('#sample')
   const download = document.querySelector('#download')
   const result = document.querySelector('#result')
   const errorList = document.querySelector('#errors')
+  const duplicateAdvisory = document.querySelector('#duplicate-advisory')
+  const duplicateList = document.querySelector('#duplicate-records')
   const tableBody = document.querySelector('.table-scroll tbody')
   const tableRegion = document.querySelector('.table-scroll')
   const checkpoint = document.querySelector('#checkpoint')
@@ -201,6 +213,13 @@
       return item
     }))
     errorList.hidden = errors.length === 0
+    const duplicates = duplicateRecords(rows)
+    duplicateList.replaceChildren(...duplicates.map(records => {
+      const item = document.createElement('li')
+      item.textContent = 'Records ' + records.join(', ')
+      return item
+    }))
+    duplicateAdvisory.hidden = duplicates.length === 0
     tableBody.replaceChildren(...rows.map(row => {
       const tr = document.createElement('tr')
       for (const value of row) tr.insertCell().textContent = value

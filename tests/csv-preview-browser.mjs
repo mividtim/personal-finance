@@ -181,6 +181,9 @@ try {
   await select(fourHundred)
   await expectStatus('400 valid, 0 invalid.')
   assert.equal((await table()).length, 400)
+  assert.deepEqual(await page.locator('#duplicate-records li').allTextContents(), [
+    'Records ' + Array.from({ length: 400 }, (_, index) => index + 2).join(', ')
+  ])
   console.log('PER-42 record limit accepted', await status.innerText())
 
   const isolated = page.locator('#csv-forecast')
@@ -227,6 +230,64 @@ try {
   console.log('PER-45 opt-in from calculated close', JSON.stringify({
     source: await page.locator('#csv-forecast-source').innerText(), projection
   }))
+  const advisory = page.getByRole('region', { name: 'Possible duplicate rows' })
+  const duplicateRecords = page.locator('#duplicate-records li')
+  const repeated = [
+    header,
+    '2034-03-01,Demo Checking,Late synthetic debit,-0.03',
+    '2034-02-28,Demo Checking,Earlier synthetic credit,+0.05',
+    '2034-02-28,Demo Checking,Earlier synthetic credit,0.05'
+  ].join('\n')
+
+  await select(repeated)
+  await expectStatus('3 valid, 0 invalid.')
+  await advisory.waitFor()
+  assert.deepEqual(await duplicateRecords.allTextContents(), ['Records 3, 4'])
+  assert.deepEqual(await table(), [
+    ['2', '2034-03-01', 'Demo Checking', 'Late synthetic debit', '-3'],
+    ['3', '2034-02-28', 'Demo Checking', 'Earlier synthetic credit', '5'],
+    ['4', '2034-02-28', 'Demo Checking', 'Earlier synthetic credit', '5']
+  ])
+  await noForecast()
+  await checkpoints('1.00', '1.07')
+  await expectStatus('Balances match.')
+  const repeatedClose = await report.locator('dd').allTextContents()
+  assert.deepEqual(repeatedClose, ['107', '0'])
+  await run.click()
+  await isolated.waitFor()
+  assert.deepEqual(await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent))), projection)
+  await expectStatus('Forecast low · -$1,573.93')
+  console.log('PER-47 advisory preserves rows, matching close and isolated projection', JSON.stringify({
+    records: await duplicateRecords.allTextContents(), reconciliation: repeatedClose, projection
+  }))
+
+  await select([
+    header,
+    '2034-02-28,Demo Checking,Generated credit,0.05',
+    '2034-02-28,Demo Savings,Generated credit,0.05',
+    '2034-02-28,Demo Checking,Other generated credit,0.05',
+    '2034-03-01,Demo Checking,Generated credit,0.05',
+    '2034-02-28,Demo Checking,Generated credit,-0.05'
+  ].join('\n'))
+  await expectStatus('5 valid, 0 invalid.')
+  assert.equal(await advisory.isVisible(), false)
+  assert.equal(await duplicateRecords.count(), 0)
+  await noForecast()
+
+  await select(repeated + '\n2034-02-30,Demo Checking,Invalid date,0.05'.repeat(2))
+  await expectStatus('3 valid, 2 invalid.')
+  assert.deepEqual(await duplicateRecords.allTextContents(), ['Records 3, 4'])
+  await expectStatus('Reconciliation requires a CSV with no invalid rows.')
+  assert.equal(await account.isDisabled(), true)
+  assert.equal(await run.isVisible(), false)
+  await sampleButton.click()
+  await expectStatus('3 valid, 0 invalid.')
+  assert.equal(await advisory.isVisible(), false)
+  assert.equal(await duplicateRecords.count(), 0)
+  console.log('PER-47 near matches excluded, invalid rows still refuse reconciliation and replacement clears advisory')
+
+  await loadMatch()
   await clear.click()
   await noForecast()
   await expectStatus('Isolated forecast cleared.')

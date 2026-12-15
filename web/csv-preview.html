@@ -29,6 +29,11 @@
     <h2>Preview results</h2>
     <p id="result" role="status" aria-label="Preview status">Choose a file or preview the sample.</p>
     <ul id="errors" aria-label="Row errors" hidden></ul>
+    <section id="duplicate-advisory" aria-labelledby="duplicate-heading" hidden>
+      <h3 id="duplicate-heading">Possible duplicate rows</h3>
+      <p>These records share the same date, account, description and amount. Identical transactions can be legitimate, and all rows are kept.</p>
+      <ul id="duplicate-records"></ul>
+    </section>
     <div class="table-scroll" role="region" aria-label="Valid rows" tabindex="0" hidden>
       <table>
         <thead><tr><th scope="col">Record</th><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Description</th><th scope="col">Amount (cents)</th></tr></thead>
