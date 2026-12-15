@@ -10,6 +10,7 @@
   <script defer src="exact-usd.js"></script>
   <script defer src="ledger.js"></script>
   <script defer src="csv-forecast.js"></script>
+  <script defer src="csv-parser.js"></script>
   <script defer src="csv-preview.js"></script>
 </head>
 <body>
@@ -19,17 +20,21 @@
     <button type="button" id="sample" disabled>Preview fictional sample</button>
     <a id="download" download="fictional-register.csv" hidden>Download fictional CSV</a>
     <p><button type="button" id="walkthrough-sample" aria-describedby="walkthrough-checkpoint" disabled>Preview single-account walkthrough sample</button></p>
-    <p id="walkthrough-checkpoint">For the fictional Cedar Checking walkthrough, select Cedar Checking in Reconciliation and enter these independent synthetic checkpoint values: opening balance <strong>2375.00</strong> and expected closing balance <strong>2550.00</strong>.</p>
+    <p><button type="button" id="cashbook-sample" aria-describedby="walkthrough-checkpoint" disabled>Preview cashbook walkthrough sample</button></p>
+    <p id="walkthrough-checkpoint">Both Cedar Checking walkthrough samples use the same fictional transactions. For either layout, select Cedar Checking in Reconciliation and enter these independent synthetic checkpoint values: opening balance <strong>2375.00</strong> and expected closing balance <strong>2550.00</strong>.</p>
     <p><label for="file">Choose a fictional CSV file</label>
       <input id="file" type="file" accept=".csv,.txt,text/csv,text/plain" disabled></p>
     <noscript><p>Enable JavaScript to preview or download the fictional sample.</p></noscript>
     <details>
-      <summary>Supported CSV layout</summary>
-      <p>Use UTF-8 and the exact header <code>date,account,description,amount</code>. Limits are 64 KiB, 400 data records, and 512 UTF-16 code units per cell. Quotes can wrap cells containing commas, line breaks, or doubled quotes.</p>
-      <p>Use a calendar date in YYYY-MM-DD format and nonblank account and description cells. Amounts use a period and exactly two decimal places, with an optional leading + or -. For example, -12.34 becomes -1234 cents. The range is ±9,007,199,254,740,991 cents.</p>
+      <summary>Supported CSV layouts</summary>
+      <p>Use UTF-8. Limits are 64 KiB, 400 data records, and 512 UTF-16 code units per cell. Quotes can wrap cells containing commas, line breaks, or doubled quotes. Account and description are required.</p>
+      <p>Register header <code>date,account,description,amount</code>. Use YYYY-MM-DD and an amount with exactly two decimal places and an optional leading + or -.</p>
+      <p>Cashbook header <code>date,description,account,money out,money in</code>. Use MM/DD/YYYY and fill exactly one of the two amount cells. Enter an unsigned value with zero, one or two decimal places. Surrounding cell whitespace is trimmed. Money out becomes negative cents, money in becomes positive cents, and an explicit zero counts as a filled cell.</p>
+      <p>The supported range is ±9,007,199,254,740,991 cents per record.</p>
     </details>
     <h2>Preview results</h2>
     <p id="result" role="status" aria-label="Preview status">Choose a file or preview the sample.</p>
+    <p id="recognized-layout" hidden></p>
     <ul id="errors" aria-label="Row errors" hidden></ul>
     <section id="duplicate-advisory" aria-labelledby="duplicate-heading" hidden>
       <h3 id="duplicate-heading">Possible duplicate rows</h3>
