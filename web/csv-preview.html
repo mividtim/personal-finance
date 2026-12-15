@@ -7,6 +7,9 @@
   <title>Fictional CSV preview</title>
   <link rel="stylesheet" href="csv-preview.css">
   <script defer src="csv-reconciliation.js"></script>
+  <script defer src="exact-usd.js"></script>
+  <script defer src="ledger.js"></script>
+  <script defer src="csv-forecast.js"></script>
   <script defer src="csv-preview.js"></script>
 </head>
 <body>
@@ -49,6 +52,24 @@
         <dt>Calculated closing (cents)</dt><dd id="calculated"></dd>
         <dt>Discrepancy (calculated minus expected, cents)</dt><dd id="discrepancy"></dd>
       </dl>
+    </section>
+    <section aria-labelledby="csv-forecast-heading">
+      <h2 id="csv-forecast-heading">Isolated fictional forecast</h2>
+      <p>Reconcile a single-account fictional CSV to use its closing balance. The projection uses generated entries for the next 14 days.</p>
+      <p id="csv-forecast-status" role="status"></p>
+      <button type="button" id="run-csv-forecast" hidden>Run isolated forecast</button>
+      <div id="csv-forecast" hidden>
+        <p id="csv-forecast-source"></p>
+        <p id="csv-forecast-low"></p>
+        <div class="table-scroll" role="region" aria-label="Projected balances" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Date</th><th scope="col">Entry</th><th scope="col">Change</th><th scope="col">Balance</th></tr></thead>
+            <tbody id="csv-forecast-rows"></tbody>
+          </table>
+        </div>
+        <button type="button" id="clear-csv-forecast">Clear isolated forecast</button>
+      </div>
+      <p><a id="return-to-demo" href="index.html">Return to the bundled demo</a></p>
     </section>
   </main>
 </body>

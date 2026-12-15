@@ -107,7 +107,7 @@
   const download = document.querySelector('#download')
   const result = document.querySelector('#result')
   const errorList = document.querySelector('#errors')
-  const tableBody = document.querySelector('tbody')
+  const tableBody = document.querySelector('.table-scroll tbody')
   const tableRegion = document.querySelector('.table-scroll')
   const checkpoint = document.querySelector('#checkpoint')
   const account = document.querySelector('#account')
@@ -117,10 +117,25 @@
   const report = document.querySelector('#reconciliation-report')
   const calculated = document.querySelector('#calculated')
   const discrepancy = document.querySelector('#discrepancy')
+  const runForecast = document.querySelector('#run-csv-forecast')
+  const forecastStatus = document.querySelector('#csv-forecast-status')
+  const forecastPanel = document.querySelector('#csv-forecast')
+  const forecastSource = document.querySelector('#csv-forecast-source')
+  const forecastLow = document.querySelector('#csv-forecast-low')
+  const forecastRows = document.querySelector('#csv-forecast-rows')
+  const clearForecast = document.querySelector('#clear-csv-forecast')
   let parsed = {}
   let selection = 0
 
+  function resetForecast() {
+    forecastPanel.hidden = true
+    forecastSource.textContent = ''
+    forecastLow.textContent = ''
+    forecastRows.replaceChildren()
+  }
+
   function renderReconciliation() {
+    resetForecast()
     const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
     report.hidden = Boolean(outcome.message)
     reconciliationResult.textContent = outcome.message ||
@@ -128,7 +143,47 @@
     calculated.textContent = outcome.calculated?.toString() ?? ''
     discrepancy.textContent = outcome.discrepancy === undefined ? '' :
       (outcome.discrepancy > 0n ? '+' : '') + outcome.discrepancy
+    const { error } = csvForecastOpening(parsed.rows ?? [], account.value, outcome)
+    runForecast.hidden = Boolean(error)
+    forecastStatus.textContent = error || 'Reconciled closing is ready to use.'
   }
+
+  runForecast.addEventListener('click', () => {
+    const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
+    const candidate = csvForecastOpening(parsed.rows ?? [], account.value, outcome)
+    const forecast = candidate.error ? candidate : csvForecast(candidate)
+    resetForecast()
+    if (forecast.error) {
+      runForecast.hidden = true
+      forecastStatus.textContent = forecast.error
+      return
+    }
+    const { day, through, cents, rows, minimum } = forecast
+    forecastSource.textContent = 'Source · Reconciled fictional CSV · ' + account.value +
+      ' · Close on ' + day + ' · Horizon through ' + through
+    forecastLow.textContent = 'Forecast low · ' + formatExactUsdCents(minimum)
+    for (const { date, memo, amount, balance } of [
+      { date: day, memo: 'Reconciled opening', balance: cents }, ...rows
+    ]) {
+      const row = forecastRows.insertRow()
+      row.insertCell().textContent = date
+      row.insertCell().textContent = memo
+      row.insertCell().textContent = amount === undefined ? '—' : formatExactUsdCents(amount)
+      row.insertCell().textContent = formatExactUsdCents(balance)
+    }
+    forecastPanel.hidden = false
+    runForecast.hidden = true
+    forecastStatus.textContent = 'Showing the isolated forecast.'
+    clearForecast.focus()
+  })
+
+  document.querySelector('#return-to-demo').addEventListener('click', renderReconciliation)
+
+  clearForecast.addEventListener('click', () => {
+    renderReconciliation()
+    forecastStatus.textContent = 'Isolated forecast cleared.'
+    runForecast.focus()
+  })
 
   account.addEventListener('change', () => {
     opening.value = ''
