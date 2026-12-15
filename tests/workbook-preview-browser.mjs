@@ -274,6 +274,13 @@ try {
   await loadOpening.click()
   assert.match(await loadStatus.innerText(), /unreconciled/)
   assert.deepEqual(await snapshot(), maple)
+  await fixture.evaluate(select => {
+    select.value = 'unknown'
+    select.dispatchEvent(new Event('change'))
+  })
+  await loadOpening.click()
+  assert.equal(await loadStatus.innerText(), 'Choose a bundled workbook sample.')
+  assert.deepEqual(await snapshot(), maple)
   await scenarioTarget.fill('3000')
   assert.equal(await restaurantResult.innerText(), mapleResult)
   assert.equal(await cashRisk.innerText(), mapleRisk)

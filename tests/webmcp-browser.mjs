@@ -8,7 +8,7 @@ const origin = 'http://127.0.0.1'
 const assets = new Set(['index.html', 'ledger.js', 'recurrence.js', 'app.js', 'history.js',
   'forecast-read.js', 'forecast-webmcp.js', 'exact-usd.js', 'lantern-forecast.js',
   'workbook-preview-snapshots.js', 'workbook-preview.js', 'workbook-forecast-opening.js',
-  'restaurant-scenario.js'])
+  'restaurant-scenario.js', 'full-year-forecast.js'])
 
 async function openPage(browser, requests = []) {
   const page = await browser.newPage()
@@ -104,6 +104,16 @@ try {
   assert.equal(requests.length, count)
   console.log('Native Lantern refused six invalid inputs, baseline unchanged, zero invocation requests',
     execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim())
+  await page.getByLabel('Synthetic fixture').selectOption('full-year')
+  await page.getByRole('button', {name: 'Load workbook opening'}).click()
+  assert.match(await page.locator('#opening-source').innerText(), /Maple workbook/)
+  const mapleState = await state()
+  const lanternResult = JSON.parse(await invoke(name, {...args, targetCents: 25000}))
+  assert.deepEqual(lanternResult, JSON.parse(responses[1].result.content[0].text))
+  await assert.rejects(invoke(name, {...args, scenario: 'full-year', targetCents: 300000}))
+  assert.deepEqual(await state(), mapleState)
+  assert.equal(requests.length, count)
+  console.log('Native WebMCP kept Lantern-only parity with Maple loaded; full-year request refused and baseline preserved.')
   console.log('Native discovery', names, 'two results matched PER-25', expected,
     'invalid input and unknown write rejected, register unchanged, zero invocation requests')
 } finally {
