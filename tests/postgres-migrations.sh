@@ -41,3 +41,79 @@ SQL
 done
 diff -u "$tmp/schema-1" "$tmp/schema-2"
 echo "Both applications completed with identical ledger schemas."
+
+echo "Running ledger fixture at $(git rev-parse HEAD)"
+"${sql[@]}" <<'SQL'
+BEGIN;
+INSERT INTO accounts VALUES ('source', 'USD'), ('target', 'USD');
+INSERT INTO checkpoints (account, through_day, balance) VALUES
+  ('source', '2030-01-01', 1000), ('target', '2030-01-01', 200);
+
+INSERT INTO transfers (id, source_id, target_id, currency, amount, effective)
+VALUES ('payment', 'source', 'target', 'USD', 75, '2030-01-10');
+
+DO $$
+BEGIN
+  IF (SELECT array_agg(account || '=' || delta ORDER BY account) FROM postings
+      WHERE id = 'payment') IS DISTINCT FROM ARRAY['source=-75', 'target=75'] THEN
+    RAISE EXCEPTION 'Expected the two signed payment legs';
+  END IF;
+END $$;
+\echo PASS balanced transfer: source -75, target +75
+
+DO $$
+BEGIN
+  -- The exception block is a subtransaction. A later failure must also undo
+  -- the valid write that precedes it inside this block.
+  BEGIN
+    INSERT INTO transfers VALUES ('staged', 'source', 'target', 'USD', 20, '2030-01-11', 0);
+    INSERT INTO transfers VALUES ('bad', 'source', 'missing', 'USD', 10, '2030-01-11', 0);
+    RAISE EXCEPTION 'Expected the missing target to fail';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+  IF EXISTS (SELECT FROM transfers WHERE id IN ('staged', 'bad'))
+      OR (SELECT count(*) FROM postings) <> 2 THEN
+    RAISE EXCEPTION 'Failed transaction left ledger changes';
+  END IF;
+END $$;
+\echo PASS rollback: missing target rejected, staged and failed transfers absent, two original postings remain
+
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO transfers VALUES ('payment', 'source', 'target', 'USD', 75, '2030-01-10', 0);
+    RAISE EXCEPTION 'Expected duplicate payment to fail';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  IF (SELECT count(*) FROM transfers) <> 1 OR
+      (SELECT array_agg(account || '=' || delta ORDER BY account) FROM postings
+       WHERE id = 'payment') IS DISTINCT FROM ARRAY['source=-75', 'target=75'] THEN
+    RAISE EXCEPTION 'Duplicate changed the original payment';
+  END IF;
+END $$;
+\echo PASS duplicate submission: rejected, original transfer and both legs preserved
+
+INSERT INTO checkpoints (account, through_day, balance) VALUES
+  ('source', '2030-01-10', 925), ('target', '2030-01-10', 275);
+INSERT INTO transfers VALUES ('backdated', 'target', 'source', 'USD', 15, '2030-01-05', 0);
+
+DO $$
+BEGIN
+  IF (SELECT array_agg(account || '=' || balance ORDER BY account) FROM checkpoints
+      WHERE through_day = '2030-01-10' AND needs_review)
+      IS DISTINCT FROM ARRAY['source=925', 'target=275'] THEN
+    RAISE EXCEPTION 'Expected both January 10 checkpoints to retain their values for review';
+  END IF;
+  IF (SELECT array_agg(replayed ORDER BY account) FROM (
+        SELECT c.account, c.balance + coalesce(sum(p.delta), 0) AS replayed
+        FROM checkpoints c LEFT JOIN postings p ON p.account = c.account
+          AND p.effective > c.through_day AND p.effective <= DATE '2030-01-10'
+        WHERE c.through_day = DATE '2030-01-01' AND NOT c.needs_review
+        GROUP BY c.account, c.balance
+      ) balances) IS DISTINCT FROM ARRAY[940, 260]::numeric[] THEN
+    RAISE EXCEPTION 'Unexpected balances replayed from January 1 checkpoints';
+  END IF;
+END $$;
+\echo PASS backdated transfer: January 10 checkpoints flagged, replay from January 1 yields source 940 and target 260
+ROLLBACK;
+SQL
