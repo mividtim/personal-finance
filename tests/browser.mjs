@@ -1,5 +1,7 @@
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {release} from 'node:os'
 import {checkForecastSnapshots} from './forecast-snapshot-browser.mjs'
 const browser = await chromium.launch()
 try {
@@ -203,6 +205,31 @@ try {
   assert.deepEqual(await balances(), previousBalances)
   console.log('Date and horizon accept 9999-12-31 and reject year 10000 while preserving the forecast')
   await checkForecastSnapshots(page)
+
+  const baseline = () => page.evaluate(() => ({
+    summary: document.querySelector('section').innerText,
+    register: document.querySelector('#register').innerHTML,
+    controls: [...document.querySelectorAll('#end, #reserve, #register input, #register select')]
+      .map(control => control.value)
+  }))
+  const beforeScenario = await baseline()
+  const result = page.locator('#restaurant-result')
+  const horizon = page.getByLabel('Scenario through')
+  assert.equal(await horizon.inputValue(), '2033-08-02')
+  assert.equal(await result.isVisible(), true)
+  assert.equal(await result.innerText(), '$500.00 less per month. First reaches $10,000.00 on 2033-08-02.')
+  console.log('Restaurant scenario through', await horizon.inputValue(), await result.innerText())
+  await horizon.fill('2033-08-01')
+  assert.equal(await result.innerText(), '$500.00 less per month. Target not reached through 2033-08-01 ($9,500.00 cumulative improvement).')
+  console.log('Restaurant scenario through', await horizon.inputValue(), await result.innerText())
+  await horizon.fill('2033-08-02')
+  assert.equal(await result.innerText(), '$500.00 less per month. First reaches $10,000.00 on 2033-08-02.')
+  assert.deepEqual(await baseline(), beforeScenario)
+  console.log('Restaurant scenario restored the reached result. Register, forecast summary and baseline controls unchanged.')
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    console.log('Restaurant browser evidence', execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim(),
+      process.platform, release(), process.version, 'Chromium', browser.version(), 'npm run verify', page.url())
+  }
 } finally { await browser.close() }
 
 if (process.env.GITHUB_ACTIONS === 'true') await import('./webmcp-browser.mjs')
