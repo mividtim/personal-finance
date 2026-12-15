@@ -22,6 +22,10 @@ const tool = {
   annotations: {readOnlyHint: true, openWorldHint: false}
 }
 
+const forecastLimit = 3
+const forecastIntervalMs = 1000
+const forecastStarts = []
+
 let phase = 'new'
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const error = (code, message) => ({error: {code, message}})
@@ -57,6 +61,14 @@ function handle(message) {
   if (method !== 'tools/call') return error(-32601, 'Method not found')
   if (params?.name !== tool.name) return error(-32602, 'Unknown forecast tool')
   if (!object(params.arguments)) return error(-32602, 'Expected forecast arguments object')
+  const now = performance.now()
+  while (forecastStarts.length && now - forecastStarts[0] >= forecastIntervalMs) forecastStarts.shift()
+  if (forecastStarts.length >= forecastLimit) {
+    const retryAfterMs = Math.ceil(forecastIntervalMs - (now - forecastStarts[0]))
+    return {result: {isError: true, content: [{type: 'text',
+      text: `Forecast rate limit reached. Retry after ${retryAfterMs} ms.`}]}}
+  }
+  forecastStarts.push(now)
   try {
     if (Array.isArray(params.arguments.entries) && !params.arguments.entries.every(object)) {
       throw TypeError('Each register entry must be an object with date and amount')

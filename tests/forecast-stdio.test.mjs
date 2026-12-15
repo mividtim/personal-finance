@@ -8,7 +8,15 @@ import contract from '../web/forecast-read.js'
 
 test('invented forecast over MCP stdio matches PER-25 and offers no mutation', {timeout: 10000}, async t => {
   const server = fileURLToPath(new URL('../mcp/forecast-stdio.mjs', import.meta.url))
-  const child = spawn(process.execPath, [server], {stdio: ['pipe', 'pipe', 'pipe']})
+  // Advance the child's monotonic clock only when the adapter checks an invocation.
+  const clock = `
+    const times = [100, 200, 300, 1099, 1100]
+    Object.defineProperty(performance, 'now', {value() {
+      if (!times.length) throw Error('Unexpected clock read')
+      return times.shift()
+    }})
+  `
+  const child = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(clock), server], {stdio: ['pipe', 'pipe', 'pipe']})
   t.after(() => child.kill())
   const closed = once(child, 'close')
   const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]()
@@ -62,6 +70,12 @@ test('invented forecast over MCP stdio matches PER-25 and offers no mutation', {
   assert.equal(invalid.isError, true)
   assert.match(invalid.content[0].text, /reserve must be nonnegative/i)
   assert.deepEqual((await call('read_forecast', fixture)).result, first)
+  const limited = (await call('read_forecast', fixture)).result
+  assert.equal(limited.isError, true)
+  assert.deepEqual(limited.content, [{type: 'text', text: 'Forecast rate limit reached. Retry after 1 ms.'}])
+  assert.deepEqual((await request('ping')).result, {})
+  assert.deepEqual((await call('read_forecast', fixture)).result, first)
+  t.diagnostic('Forecast budget exhausted at 1099 ms, ping succeeded, forecast parity restored at 1100 ms')
   child.stdin.end()
   assert.deepEqual(await closed, [0, null], stderr)
   assert.equal((await lines.next()).done, true)
