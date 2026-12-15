@@ -34,7 +34,7 @@ function restaurantScenario(through, targetCents = restaurantTarget) {
 
 // Rows come from the baseline projection in chronological order. Keep differences
 // in bigint cents so the scenario and cumulative savings stay exact.
-function compareRestaurantForecast(openingCents, baselineRows, targetCents) {
+function compareRestaurantForecast(openingCents, baselineRows, targetCents, onSavings) {
   let cumulativeSavings = 0n
   let firstTargetDate = null
   let eligibleCount = 0
@@ -50,9 +50,10 @@ function compareRestaurantForecast(openingCents, baselineRows, targetCents) {
       const month = row.date.slice(0, 7)
       monthlySavings.set(month, (monthlySavings.get(month) ?? 0n) + savings)
       cumulativeSavings += savings
-      if (targetCents !== null && firstTargetDate === null && cumulativeSavings >= BigInt(targetCents)) {
-        firstTargetDate = row.date
-      }
+      const reachesTarget = targetCents !== null && firstTargetDate === null &&
+        cumulativeSavings >= BigInt(targetCents)
+      if (reachesTarget) firstTargetDate = row.date
+      onSavings?.(row, savings, cumulativeSavings, reachesTarget)
     }
     const baselineCents = BigInt(row.balance)
     const scenarioCents = baselineCents + cumulativeSavings
@@ -78,6 +79,21 @@ if (typeof module !== 'undefined') {
   const cashRisk = document.querySelector('#restaurant-cash-risk')
   const fullYearTarget = document.querySelector('#full-year-target')
   const fullYearPath = document.querySelector('#full-year-cash-path')
+
+  const breakdown = document.querySelector('#restaurant-breakdown')
+  const breakdownTable = document.querySelector('#restaurant-breakdown-table')
+  const breakdownEmpty = document.querySelector('#restaurant-breakdown-empty')
+
+  function appendSavingsRow(row, savings, runningSavings, reachesTarget) {
+    const overrideApplied = row.entry && Object.hasOwn(row.entry.overrides, row.date)
+    const cells = [
+      row.date, row.memo, overrideApplied ? 'Applied' : 'None',
+      money(row.amount), money(BigInt(row.amount) + savings),
+      money(savings), money(runningSavings), reachesTarget ? 'First reached' : ''
+    ]
+    const displayedRow = breakdownTable.tBodies[0].insertRow()
+    for (const value of cells) displayedRow.insertCell().textContent = value
+  }
 
   function renderFullYearPath(rows, monthlySavings) {
     const balanceByMonth = new Map(rows.map(({date, balance}) => [date.slice(0, 7), balance]))
@@ -107,6 +123,9 @@ if (typeof module !== 'undefined') {
     const isFullYear = loadedWorkbook === 'full-year'
     fullYearTarget.hidden = !isFullYear
     fullYearPath.hidden = !isFullYear
+    breakdown.hidden = !isFullYear
+    if (!isFullYear) breakdown.open = false
+    breakdownTable.tBodies[0].replaceChildren()
     example.hidden = exampleHorizon.hidden = linked
     period.hidden = cashRisk.hidden = !linked
     if (linked) {
@@ -121,8 +140,13 @@ if (typeof module !== 'undefined') {
     let comparison
     if (linked) {
       const {rows} = project(opening, forecastEntries(), through, reserve)
-      comparison = compareRestaurantForecast(opening, rows, targetCents)
-      if (isFullYear) renderFullYearPath(rows, comparison.monthlySavings)
+      comparison = compareRestaurantForecast(opening, rows, targetCents,
+        isFullYear ? appendSavingsRow : undefined)
+      if (isFullYear) {
+        renderFullYearPath(rows, comparison.monthlySavings)
+        breakdownTable.hidden = comparison.eligibleCount === 0
+        breakdownEmpty.hidden = comparison.eligibleCount !== 0
+      }
       cashRisk.textContent = `Baseline ${describeLow(comparison.baselineLow)} Scenario ${describeLow(comparison.scenarioLow)}`
     }
     if (targetError || horizonError) {
