@@ -244,7 +244,7 @@ try {
   await forecastHorizon.dispatchEvent('change')
   const januaryAmount = page.getByLabel('Recurring dinner amount for 2034-01-31')
   await januaryAmount.fill('-2.11')
-  await januaryAmount.dispatchEvent('change')
+  await januaryAmount.press('Tab')
   const amounts = await page.locator('#forecast input').evaluateAll(inputs =>
     inputs.map(input => [input.getAttribute('aria-label'), input.value]))
   assert.deepEqual(amounts, [
@@ -270,7 +270,7 @@ try {
 
   const februaryAmount = page.getByLabel('Recurring dinner amount for 2034-02-28')
   await februaryAmount.fill('1.05')
-  await februaryAmount.dispatchEvent('change')
+  await februaryAmount.press('Tab')
   const creditResult = await restaurantResult.innerText()
   const creditRisk = await cashRisk.innerText()
   assert.equal(creditResult, 'Baseline end balance $3,245.96. Scenario end balance $3,247.53. Cumulative savings $1.57. Monthly improvement (other months $0.00) · 2033-12 $0.52, 2034-01 $1.05. First reaches $1.57 on 2034-01-31.')
