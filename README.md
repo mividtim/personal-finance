@@ -8,8 +8,29 @@ Try adding a −500 expense today. The forecast low should fall from $1,325
 to $825. Mark the expense scheduled, then shorten the horizon to today.
 The low should become $2,400 and the expense should stay scheduled.
 
-Use Node 24 and npm ci. Run npm run typecheck and npm test.
-For browser verification run npx playwright install chromium, then npm run verify.
+## Run the synthetic smoke checks
+
+From the repository root, use Node.js 24 and npm. Check `node --version`
+before starting. The [hosted check](.github/workflows/check.yml) uses a fresh
+Ubuntu 24.04 runner and selects Node 24 without pinning a patch version.
+Run each command in order and stop if one fails.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npx playwright install --with-deps chromium
+npm run verify
+```
+
+`npm ci` installs the versions recorded in `package-lock.json` and replaces
+any existing `node_modules`. On Ubuntu, the Playwright install downloads the
+matching Chromium build and installs system libraries, which may require sudo.
+The browser check opens `web/index.html` directly and exercises the fictional
+register entries above, then checks tied lows and an overdraft. No server or
+account setup is needed. If Chromium cannot launch locally, record where it
+stopped and use the [hosted verification instructions](docs/verification.md)
+to collect browser evidence for the same revision.
 
 The TypeScript transfer library is separate from the static demo. Its integration
 test runs db/001.sql twice in a fresh in-memory PostgreSQL instance via PGlite.
