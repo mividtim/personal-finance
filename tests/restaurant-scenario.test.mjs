@@ -4,7 +4,7 @@ import {expandMonthly} from '../web/recurrence.mjs'
 import project from '../web/ledger.js'
 import scenario from '../web/restaurant-scenario.js'
 
-const {restaurantDebit, restaurantScenario} = scenario
+const {restaurantDebit, restaurantScenario, parseRestaurantTarget} = scenario
 
 test('restaurant improvement first reaches the exact target on the twentieth debit', () => {
   assert.deepEqual(restaurantScenario('2033-08-02'), {
@@ -24,4 +24,25 @@ test('the day before the twentieth debit is below target and leaves baseline int
   })
   assert.equal(restaurantScenario('2032-01-01').improvement, 0)
   assert.deepEqual(baseline(), before)
+})
+
+test('target input parses exact cents and rejects invalid or unsafe dollar amounts', () => {
+  assert.equal(parseRestaurantTarget(' 9500.01 '), 950001)
+  assert.equal(parseRestaurantTarget('1.1'), 110)
+  assert.equal(parseRestaurantTarget('0.01'), 1)
+  assert.equal(parseRestaurantTarget('90071992547409.91'), Number.MAX_SAFE_INTEGER)
+  for (const value of ['', ' ', '0', '0.00', '-1', '1e3', '1.001', 'abc', '90071992547409.92']) {
+    assert.equal(parseRestaurantTarget(value), null, value)
+  }
+})
+
+test('a $9,500 target is first reached on the nineteenth debit', () => {
+  const cents = parseRestaurantTarget('9500')
+  assert.equal(restaurantScenario('2033-07-01', cents).firstTargetDate, null)
+  assert.deepEqual(restaurantScenario('2033-07-02', cents), {
+    monthlyReduction: 50000, improvement: 950000, firstTargetDate: '2033-07-02'
+  })
+  assert.equal(restaurantScenario('2033-08-02', cents).firstTargetDate, '2033-07-02')
+  assert.equal(restaurantScenario('2033-07-02').firstTargetDate, null)
+  assert.throws(() => restaurantScenario('2033-07-02', 0), RangeError)
 })
