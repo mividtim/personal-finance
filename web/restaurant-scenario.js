@@ -76,10 +76,37 @@ if (typeof module !== 'undefined') {
   const target = document.querySelector('#restaurant-target')
   const result = document.querySelector('#restaurant-result')
   const cashRisk = document.querySelector('#restaurant-cash-risk')
+  const fullYearTarget = document.querySelector('#full-year-target')
+  const fullYearPath = document.querySelector('#full-year-cash-path')
+
+  function renderFullYearPath(rows, monthlySavings) {
+    const balanceByMonth = new Map(rows.map(({date, balance}) => [date.slice(0, 7), balance]))
+    const savingsByMonth = new Map(monthlySavings)
+    const body = fullYearPath.tBodies[0]
+    body.replaceChildren()
+    let balance = opening
+    let savings = 0n
+    for (let month = 1; month <= 12; month++) {
+      const prefix = openingDay.slice(0, 5) + String(month).padStart(2, '0')
+      if (prefix > through.slice(0, 7)) break
+      const lastDay = new Date(Date.UTC(Number(openingDay.slice(0, 4)), month, 0))
+        .toISOString().slice(0, 10)
+      balance = balanceByMonth.get(prefix) ?? balance
+      savings += savingsByMonth.get(prefix) ?? 0n
+      const row = body.insertRow()
+      row.insertCell().textContent = lastDay < through ? lastDay : through
+      row.insertCell().textContent = money(balance)
+      row.insertCell().textContent = money(BigInt(balance) + savings)
+    }
+  }
+
   const describeLow = ({cents, date}) =>
     `lowest cash ${money(cents)} on ${date ?? openingDay}${date === null ? ' (opening)' : ''}, reserve margin ${money(cents - BigInt(reserve))}.`
   globalThis.renderRestaurantScenario = () => {
     const linked = restaurantForecastSource !== null
+    const isFullYear = loadedWorkbook === 'full-year'
+    fullYearTarget.hidden = !isFullYear
+    fullYearPath.hidden = !isFullYear
     example.hidden = exampleHorizon.hidden = linked
     period.hidden = cashRisk.hidden = !linked
     if (linked) {
@@ -95,6 +122,7 @@ if (typeof module !== 'undefined') {
     if (linked) {
       const {rows} = project(opening, forecastEntries(), through, reserve)
       comparison = compareRestaurantForecast(opening, rows, targetCents)
+      if (isFullYear) renderFullYearPath(rows, comparison.monthlySavings)
       cashRisk.textContent = `Baseline ${describeLow(comparison.baselineLow)} Scenario ${describeLow(comparison.scenarioLow)}`
     }
     if (targetError || horizonError) {

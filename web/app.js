@@ -19,11 +19,14 @@ let through = end.value
 let reserve = 100000
 let nextSchedule = 1
 let restaurantForecastSource = null
+let loadedWorkbook = null
 
 function forecastEntries(sourceEntries = entries, from = openingDay, until = through) {
   return sourceEntries.flatMap(entry => {
     if (!entry.monthly) return [{...entry, source: entry}]
-    return expandMonthly(entry, from, until, entry.overrides).map(row => ({
+    const last = entry.until && entry.until < until ? entry.until : until
+    if (entry.until && from > last) return []
+    return expandMonthly(entry, from, last, entry.overrides).map(row => ({
       ...row, memo: entry.memo, scheduled: entry.states.get(row.id) ?? false, entry
     }))
   })
@@ -110,17 +113,23 @@ render()
 const workbookFixture = $('#fixture')
 const workbookLoadStatus = $('#workbook-load-status')
 $('#load-workbook').onclick = () => {
-  if (!Object.hasOwn(workbookPreviewSnapshots, workbookFixture.value)) return
-  const candidate = workbookForecastOpening(workbookPreviewSnapshots[workbookFixture.value])
+  const selected = workbookFixture.value
+  if (!Object.hasOwn(workbookPreviewSnapshots, selected)) {
+    workbookLoadStatus.textContent = 'Choose a bundled workbook sample.'
+    return
+  }
+  const candidate = workbookForecastOpening(workbookPreviewSnapshots[selected])
   if (candidate.error) {
     workbookLoadStatus.textContent = candidate.error
     return
   }
 
   const start = new Date(candidate.day + 'T12:00:00')
-  const isLantern = workbookFixture.value === 'forecast'
-  const nextEntries = isLantern ? lanternForecastEntries(candidate.day) : sampleForecastEntries(start)
-  const nextThrough = defaultHorizon(start)
+  const isLantern = selected === 'forecast'
+  const isFullYear = selected === 'full-year'
+  const nextEntries = isFullYear ? fullYearForecastEntries()
+    : isLantern ? lanternForecastEntries(candidate.day) : sampleForecastEntries(start)
+  const nextThrough = isFullYear ? fullYearThrough : defaultHorizon(start)
   try {
     const {margin} = project(candidate.cents, forecastEntries(nextEntries, candidate.day, nextThrough), nextThrough, reserve)
     if (!Number.isSafeInteger(margin)) throw RangeError('Invalid cents')
@@ -133,7 +142,8 @@ $('#load-workbook').onclick = () => {
   opening = candidate.cents
   openingDay = candidate.day
   entries = nextEntries
-  restaurantForecastSource = isLantern ? candidate.source : null
+  loadedWorkbook = selected
+  restaurantForecastSource = isLantern || isFullYear ? candidate.source : null
   through = end.value = nextThrough
   end.min = day.min = day.value = openingDay
   $('#memo').value = $('#amount').value = ''

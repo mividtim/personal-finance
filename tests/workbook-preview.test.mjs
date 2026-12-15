@@ -46,10 +46,24 @@ test('bundled workbook previews match the normalized and reconciled synthetic fi
   assert.deepEqual(await persistWorkbook(db, 'Lantern stall', lantern.entries),
     { inserted: 2, unchanged: 0 })
 
+  await db.exec(`
+    INSERT INTO accounts VALUES ('Maple','USD');
+    INSERT INTO checkpoints(account,through_day,balance) VALUES ('Maple','2031-12-31',389500);
+  `)
+  const maple = normalizeWorksheet('register', 'Maple year-end', [
+    ['2032-12-20', 'Maple', 'Paycheck', '2350.00'],
+    ['2032-12-28', 'Maple', 'Year-end bills', '-2095.00']
+  ])
+  assert.deepEqual(maple.diagnostics, [])
+  assert.deepEqual(await persistWorkbook(db, 'Maple checking', maple.entries),
+    { inserted: 2, unchanged: 0 })
+
   const snapshots = {
     balanced: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741743n),
     discrepant: await reconcileWorkbookYear(db, 'Kite', 2032, 9007199254741748n),
-    forecast: await reconcileWorkbookYear(db, 'Lantern', 2032, 325007n)
+    forecast: await reconcileWorkbookYear(db, 'Lantern', 2032, 325007n),
+    // The fictional January statement independently records $4,150.00.
+    'full-year': await reconcileWorkbookYear(db, 'Maple', 2032, 415000n)
   }
   const actual = await readFile(new URL('../web/workbook-preview-snapshots.js', import.meta.url), 'utf8')
   const generated = '// Snapshot parity is checked by tests/workbook-preview.test.mjs.\n' +

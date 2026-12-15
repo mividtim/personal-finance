@@ -9,6 +9,17 @@ opening** to start a new forecast from the reviewed year-end close. The next
 workbook opening is the reconciliation check. The demo reports why it refuses
 an unreconciled opening or one outside its exact cents range.
 
+For the full-year walkthrough, select **Reconciled Maple full-year sample**,
+load the opening, and enter a **$3,000** cumulative improvement target. The
+fictional 2033 forecast opens at $4,150.00 and includes $4,700.00 of monthly pay,
+$3,840.00 in regular bills and expenses, and $560.00 in tagged restaurant
+spending. Dining rises to $700.01 in July and falls to $480.03 in November.
+The 50% reduction saves $280.00 in regular months, $350.00 in July and $240.01
+in November, rounded down per debit. Savings total $2,870.00 after October
+and $3,110.01 after the November 18 debit, when the target first clears.
+Both paths reach a low of $1,755.00 on January 3. Baseline cash ends at
+$7,689.96 and reduced-spend cash ends at $11,079.97.
+
 Try adding a −500 expense today. The forecast low should fall from $1,325
 to $825. Mark the expense scheduled, then shorten the horizon to today.
 The low should become $2,400 and the expense should stay scheduled.

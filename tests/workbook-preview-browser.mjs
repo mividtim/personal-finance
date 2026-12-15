@@ -218,6 +218,89 @@ try {
   assert.equal(await restaurantResult.innerText(), standalone)
   assert.equal(await cashRisk.isVisible(), false)
   console.log('Reload restored the default opening and forecast')
+  await fixture.selectOption('full-year')
+  assert.deepEqual(await snapshot(), initial)
+  assert.equal(await page.locator('#opening').innerText(), '$3,895.00')
+  assert.equal(await page.locator('#closing').innerText(), '$4,150.00')
+  assert.equal(await page.locator('#expected').innerText(), '$4,150.00')
+  assert.equal(await page.locator('#discrepancy').innerText(), '$0.00')
+  await loadOpening.click()
+  assert.equal(await loadStatus.innerText(), 'Workbook opening loaded for 2033-01-01.')
+  assert.match(await source.innerText(), /Maple workbook/)
+  assert.deepEqual(await openingRow.locator('td').allTextContents(),
+    ['2033-01-01', 'Opening balance', 'Reconciled', '—', '$4,150.00'])
+  assert.equal(await forecastHorizon.inputValue(), '2033-12-31')
+  assert.equal(await low.innerText(), '$1,755.00')
+  assert.equal(await page.getByLabel('Paycheck status', {exact: true}).count(), 24)
+  assert.equal(await page.getByLabel('Restaurant budget amount for 2033-07-18').inputValue(), '-700.01')
+  assert.equal(await page.getByLabel('Restaurant budget amount for 2033-11-18').inputValue(), '-480.03')
+  const path = page.locator('#full-year-cash-path')
+  const monthRows = () => path.locator('tbody tr').evaluateAll(rows =>
+    rows.map(row => [...row.cells].map(cell => cell.textContent)))
+  assert.equal(await path.isVisible(), true)
+  const monthEnds = await monthRows()
+  assert.deepEqual(monthEnds, [
+    ['2033-01-31', '$4,450.00', '$4,730.00'],
+    ['2033-02-28', '$4,750.00', '$5,310.00'],
+    ['2033-03-31', '$5,050.00', '$5,890.00'],
+    ['2033-04-30', '$5,350.00', '$6,470.00'],
+    ['2033-05-31', '$5,650.00', '$7,050.00'],
+    ['2033-06-30', '$5,950.00', '$7,630.00'],
+    ['2033-07-31', '$6,109.99', '$8,139.99'],
+    ['2033-08-31', '$6,409.99', '$8,719.99'],
+    ['2033-09-30', '$6,709.99', '$9,299.99'],
+    ['2033-10-31', '$7,009.99', '$9,879.99'],
+    ['2033-11-30', '$7,389.96', '$10,499.97'],
+    ['2033-12-31', '$7,689.96', '$11,079.97']
+  ])
+  const maple = await snapshot()
+  await scenarioTarget.fill('3000')
+  const mapleResult = await restaurantResult.innerText()
+  const mapleRisk = await cashRisk.innerText()
+  assert.match(mapleResult, /^Baseline end balance \$7,689\.96\. Scenario end balance \$11,079\.97\. Cumulative savings \$3,390\.01\./)
+  assert.match(mapleResult, /2033-07 \$350\.00.*2033-11 \$240\.01.*First reaches \$3,000\.00 on 2033-11-18\.$/)
+  assert.equal(mapleRisk, 'Baseline lowest cash $1,755.00 on 2033-01-03, reserve margin $755.00. Scenario lowest cash $1,755.00 on 2033-01-03, reserve margin $755.00.')
+  assert.deepEqual(await snapshot(), maple)
+  await scenarioTarget.fill('3.001')
+  assert.match(await restaurantResult.innerText(), /Enter a target/)
+  assert.deepEqual(await snapshot(), maple)
+  assert.deepEqual(await monthRows(), monthEnds)
+
+  for (const selection of ['forecast', 'discrepant', 'full-year']) {
+    await fixture.selectOption(selection)
+    assert.deepEqual(await snapshot(), maple)
+  }
+  await fixture.selectOption('discrepant')
+  await loadOpening.click()
+  assert.match(await loadStatus.innerText(), /unreconciled/)
+  assert.deepEqual(await snapshot(), maple)
+  await fixture.evaluate(select => {
+    select.value = 'unknown'
+    select.dispatchEvent(new Event('change'))
+  })
+  await loadOpening.click()
+  assert.equal(await loadStatus.innerText(), 'Choose a bundled workbook sample.')
+  assert.deepEqual(await snapshot(), maple)
+  await scenarioTarget.fill('3000')
+  assert.equal(await restaurantResult.innerText(), mapleResult)
+  assert.equal(await cashRisk.innerText(), mapleRisk)
+  console.log('Maple Chromium 12-month cash path', JSON.stringify(monthEnds), mapleResult, mapleRisk,
+    'Invalid target, refused opening, and preview toggles preserved the active baseline.')
+
+  await fixture.selectOption('forecast')
+  await loadOpening.click()
+  assert.deepEqual(await snapshot(), loaded)
+  assert.equal(await path.isVisible(), false)
+  await fixture.selectOption('full-year')
+  await loadOpening.click()
+  assert.deepEqual(await snapshot(), maple)
+  assert.deepEqual(await monthRows(), monthEnds)
+  await page.reload()
+  assert.deepEqual(await snapshot(), initial)
+  assert.equal(await path.isVisible(), false)
+  assert.equal(await restaurantResult.innerText(), standalone)
+  console.log('Maple Chromium explicit Lantern and Maple loads restored their own baseline; reload restored default.')
+
   // Substitute only the synthetic entry source. Use the normal workbook load,
   // horizon, occurrence editor and what-if rendering with the reconciled opening.
   await page.evaluate(() => {
