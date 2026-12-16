@@ -3,6 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chromium } from 'playwright'
 
+const revision = execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim()
 const psql = query => execFileSync('psql', ['-XAtw', '-v','ON_ERROR_STOP=1', '-h','127.0.0.1',
   '-p', process.env.SCHEDULE_DB_PORT || '5432', '-U','postgres', '-d','easywind_synthetic', '-c', query],
   {encoding:'utf8', env:{...process.env, PGPASSWORD:'disposable-ci-only'}}).trim()
@@ -142,7 +143,7 @@ try {
   await nextPage.getByRole('status').filter({hasText:'Saved to the database.'}).waitFor()
   assert.deepEqual(await post(requestBodies[0]), {status:200, data:committed})
   assert.equal(psql(`SELECT delta FROM read_scheduled_entries('fictional-checking') WHERE id='${id}'`), '-4202')
-  console.log(JSON.stringify({revision:process.env.GITHUB_SHA, node:process.version, chromium:browser.version(),
+  console.log(JSON.stringify({revision, node:process.version, chromium:browser.version(),
     lostResponseAfterCommit:true, freshAppProcess:true, sameCreatePayload:true, conflictStatus:409,
     rowsAfterRetry:3, forecastAfterRetry:postCommitForecast, separateAccountDelta:'123',
     originalReceiptDelta:'-4201', editedRowDelta:'-4202'}))
@@ -264,7 +265,7 @@ try {
   assert.match(await afterCheckRestart.locator('#opening-status').textContent(), /Opening \$875\.00/)
   assert.match(await afterCheckRestart.locator('#forecast').textContent(), /^Projection withheld/)
   assert.ok((await balances(afterCheckRestart).allTextContents()).every(v => v === '—'))
-  console.log(JSON.stringify({revision:process.env.GITHUB_SHA, juneOpening, outstandingAndMatched:checkForecast,
+  console.log(JSON.stringify({revision, juneOpening, outstandingAndMatched:checkForecast,
     assumedOn:'2034-07-03', postedOn:'2034-07-02', priorPostedDebitExcluded:true,
     ambiguousPostingWithheld:true, expiredAssumptionWithheld:true, replayAndFreshApp:true}))
   console.log('Chromium + PostgreSQL: create/edit; cents, tied order, and forecast survived a fresh app/browser; DB rejected save retained saved state; other account excluded and unchanged.')
