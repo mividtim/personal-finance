@@ -14,7 +14,7 @@ Postgres role `postgres` and test password `disposable-ci-only`. Install the
 export SCHEDULE_DB_PORT=5432  # change to match the disposable instance
 PGPASSWORD=disposable-ci-only psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 \
   -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
-  -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f local-register/fixtures.sql
+  -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f db/004-statement-close.sql -f local-register/fixtures.sql
 node local-register/server.mjs
 ```
 
@@ -35,3 +35,11 @@ For the automated check locally, initialize a separate fresh database as
 above, install via `npm ci` and `npx playwright install chromium`, then run
 `node tests/scheduled-register-browser.mjs`. The test inserts entries and
 an intentional database constraint; discard its database afterwards.
+
+Use **Forecast opening** and **Apply opening** to select the verified fixture
+statement close. The printed opening and as-of date are rechecked against
+PostgreSQL on apply, reload, and after confirmed saves. This is a snapshot, not
+a live feed: apply again or reload to pick up out-of-band ledger edits. A copied
+selection URL can be opened after restart; a bare URL starts in sample mode.
+Entries through the close remain editable but contribute nothing to the
+forecast. An unavailable or reviewed close never falls back to the sample.

@@ -5,7 +5,14 @@
 <title>Fictional checking register</title>
 <h1>Fictional checking register</h1>
 <p>Local PostgreSQL test only. Don’t enter real financial data.</p>
-<p>2034 forecast · Opening $1,000.00 · Reserve $500.00</p>
+<p>2034 forecast · Reserve $500.00</p>
+<form id="opening-form">
+  <label>Forecast opening <select id="opening-choice" disabled>
+    <option value="">Fictional sample balance ($1,000.00)</option>
+  </select></label>
+  <button id="apply-opening" disabled>Apply opening</button>
+</form>
+<p><output id="opening-status" aria-live="polite"></output></p>
 <p><output id="forecast" aria-live="polite"></output></p>
 <h2>Scheduled entries</h2>
 <form id="entry">
@@ -23,6 +30,5 @@
   <tbody id="entries"></tbody>
 </table>
 <script src="/exact-usd.js"></script>
-<script src="/ledger.js"></script>
 <script src="/register.js"></script>
 </html>

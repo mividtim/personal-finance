@@ -4,7 +4,26 @@ const cancel = document.querySelector('#cancel')
 const statusLine = document.querySelector('#status')
 const table = document.querySelector('#entries')
 const summary = document.querySelector('#forecast')
-const opening = 100000
+const openingForm = document.querySelector('#opening-form')
+const openingChoice = document.querySelector('#opening-choice')
+const applyOpening = document.querySelector('#apply-opening')
+const openingStatus = document.querySelector('#opening-status')
+let selected = new URL(location.href).searchParams.get('statement') ?? ''
+const lockOpening = locked => { openingChoice.disabled = applyOpening.disabled = locked }
+function clearForecast(message) {
+  openingStatus.textContent = message
+  summary.textContent = ''
+  for (const row of table.rows) row.cells[4].textContent = '—'
+}
+openingForm.onsubmit = event => {
+  event.preventDefault()
+  selected = openingChoice.value
+  const url = new URL(location.href)
+  if (selected) url.searchParams.set('statement', selected)
+  else url.searchParams.delete('statement')
+  history.replaceState(null, '', url)
+  refresh().catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
+}
 let editing = null
 const pendingKey = 'scheduled-create:fictional-checking'
 let pending = null
@@ -35,43 +54,72 @@ function reset() {
 cancel.onclick = () => { reset(); statusLine.textContent = '' }
 
 async function refresh() {
-  const response = await fetch('/scheduled')
-  if (!response.ok) throw new Error('Read failed')
-  const entries = await response.json()
-  const forecast = project(opening, entries.map(entry => {
-    const amount = Number(entry.delta)
-    if (!Number.isSafeInteger(amount)) throw new Error('Unsafe cents')
-    return {...entry, amount}
-  }), '2034-12-31', 50000)
-  const rows = forecast.rows.map(entry => {
-    const row = document.createElement('tr')
-    for (const value of [entry.date, entry.position, entry.description,
-      formatExactUsdCents(entry.delta), formatExactUsdCents(entry.balance)]) {
-      row.insertCell().textContent = value
+  lockOpening(true)
+  save.disabled = true
+  // Clear verified figures before attempting to revalidate the database snapshot.
+  if (selected) clearForecast('Checking statement close…')
+  try {
+    const response = await fetch('/register-state')
+    if (!response.ok) throw new Error('Read failed')
+    const {entries, closes} = await response.json()
+    openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
+    for (const close of closes) {
+      openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
     }
-    const edit = document.createElement('button')
-    edit.textContent = 'Edit'
-    edit.setAttribute('aria-label', 'Edit ' + entry.description)
-    edit.onclick = () => {
-      if (save.disabled || pending) return
-      editing = entry.id
-      form.elements.date.value = entry.date
-      form.elements.position.value = entry.position
-      form.elements.description.value = entry.description
-      form.elements.amount.value = formatExactUsdCents(entry.delta).replace(/[$,]/g, '')
-      cancel.hidden = false
-      save.textContent = 'Save changes'
-      statusLine.textContent = ''
-      form.elements.date.focus()
+    const checkpoint = closes.find(close => close.date === selected)
+    if (selected && !checkpoint) openingChoice.add(new Option('Unavailable statement close', selected))
+    openingChoice.value = selected
+    const valid = !selected || (checkpoint && checkpoint.balance !== null)
+    const opening = !selected ? 100000n : valid ? BigInt(checkpoint.balance) : null
+    let balance = opening, minimum = opening
+    const rows = entries.map(entry => {
+      // The approved close covers its whole day; same-day commitments are excluded.
+      const included = valid && (!selected || entry.date > selected)
+      if (included) {
+        balance += BigInt(entry.delta)
+        if (balance < minimum) minimum = balance
+      }
+      const row = document.createElement('tr')
+      for (const value of [entry.date, entry.position, entry.description,
+        formatExactUsdCents(entry.delta), included ? formatExactUsdCents(balance) : '—']) {
+        row.insertCell().textContent = value
+      }
+      const edit = document.createElement('button')
+      edit.textContent = 'Edit'
+      edit.setAttribute('aria-label', 'Edit ' + entry.description)
+      edit.onclick = () => {
+        if (save.disabled || pending) return
+        editing = entry.id
+        form.elements.date.value = entry.date
+        form.elements.position.value = entry.position
+        form.elements.description.value = entry.description
+        form.elements.amount.value = formatExactUsdCents(entry.delta).replace(/[$,]/g, '')
+        cancel.hidden = false
+        save.textContent = 'Save changes'
+        statusLine.textContent = ''
+        form.elements.date.focus()
+      }
+      row.insertCell().append(edit)
+      return row
+    })
+    table.replaceChildren(...rows)
+    if (!valid) {
+      clearForecast(checkpoint ? 'Statement close needs review. No forecast shown.' :
+        'Statement close unavailable for this checking account. No forecast shown.')
+    } else {
+      const nextDay = selected ? new Date(Date.parse(selected) + 86400000).toISOString().slice(0,10) : ''
+      openingStatus.textContent = selected ?
+        'Verified statement close ' + selected + ' · Opening ' + formatExactUsdCents(opening) +
+          ' · Forecast starts ' + nextDay :
+        'Fictional sample opening $1,000.00 (not a verified statement close)'
+      const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
+      summary.textContent = 'Ending ' + formatExactUsdCents(balance) +
+        ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
     }
-    row.insertCell().append(edit)
-    return row
-  })
-  table.replaceChildren(...rows)
-  const close = forecast.rows.at(-1)?.balance ?? opening
-  summary.textContent = 'Ending ' + formatExactUsdCents(close) +
-    ' · Low ' + formatExactUsdCents(forecast.minimum) + ' · ' + forecast.status
-  save.disabled = false
+    save.disabled = false
+  } finally {
+    lockOpening(false)
+  }
 }
 
 form.onsubmit = async event => {
@@ -98,7 +146,9 @@ form.onsubmit = async event => {
     }
   }
   save.disabled = cancel.disabled = true
+  lockOpening(true)
   statusLine.textContent = 'Saving…'
+  if (selected) clearForecast('Checking statement close after save…')
   try {
     const response = await fetch('/scheduled', {method: editing ? 'PUT' : 'POST',
       headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)})
@@ -110,6 +160,8 @@ form.onsubmit = async event => {
       save.textContent = 'Save new entry'
       statusLine.textContent = 'Entry was not saved. Check the date, description, amount, and order.'
       save.disabled = cancel.disabled = false
+      lockOpening(false)
+      if (selected) clearForecast('Apply opening to recheck the statement close.')
       return
     }
     if (pending && response.status === 409 &&
@@ -120,6 +172,8 @@ form.onsubmit = async event => {
       reset()
       statusLine.textContent = 'Create ID conflicted with an existing entry. This save did not change it.'
       save.disabled = cancel.disabled = false
+      lockOpening(false)
+      if (selected) clearForecast('Apply opening to recheck the statement close.')
       return
     }
     if (!response.ok) throw new Error('Save failed')
@@ -136,6 +190,8 @@ form.onsubmit = async event => {
     if (pending) lockPending()
     else statusLine.textContent = 'Save not confirmed. Showing the last loaded entries; reopen the register to check.'
     save.disabled = cancel.disabled = false
+    lockOpening(false)
+    if (selected) clearForecast('Apply opening to recheck the statement close.')
     return
   }
   reset()
@@ -145,9 +201,9 @@ form.onsubmit = async event => {
   } catch {
     statusLine.textContent = 'Saved, but the register could not reload. Reopen it to see the updated forecast.'
     table.replaceChildren()
-    summary.textContent = ''
+    clearForecast('Opening could not be checked. Apply opening again to retry.')
   } finally {
     cancel.disabled = false
   }
 }
-refresh().catch(() => { statusLine.textContent = 'Could not load saved entries. Reopen the register to retry.' })
+refresh().catch(() => clearForecast('Could not load the register. Apply opening again to retry.'))
