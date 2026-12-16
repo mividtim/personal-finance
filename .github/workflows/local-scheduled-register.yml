@@ -21,6 +21,7 @@ jobs:
     env:
       SCHEDULE_DB_PORT: '55432'
       SCHEDULE_CANCELLATION_REHEARSAL: '1'
+      SCHEDULE_CHECK_INTENT_REHEARSAL: '1'
     steps:
       - uses: actions/checkout@v4
         with:
