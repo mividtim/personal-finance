@@ -11,7 +11,7 @@ const { csvForecastOpening, csvForecast } = context
 
 test('split plan excludes the year-10000 entry from a supported horizon', () => {
   const match = { discrepancy: 0n, calculated: 107n }
-  const close = day => csvForecastOpening([[2, day, 'Demo Checking']], 'Demo Checking', match)
+  const close = day => csvForecastOpening([[2, day, 'Demo Checking']], 'Demo Checking', { ...match, end: day })
   const forecast = csvForecast(close('9999-12-17'), 'alternate')
   assert.equal(forecast.anchor, '9999-12-18')
   assert.equal(forecast.through, '9999-12-31')
