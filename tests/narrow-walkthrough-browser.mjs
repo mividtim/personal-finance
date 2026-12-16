@@ -43,6 +43,18 @@ try {
       document: document.documentElement.scrollWidth,
       horizontalOffset: scrollX
     }))
+    if (dimensions.document > dimensions.client) {
+      const protrusions = await page.evaluate(() => [...document.querySelectorAll('body *')]
+        .filter(el => {
+          for (let ancestor = el.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+            if (getComputedStyle(ancestor).overflowX !== 'visible') return false
+          }
+          return el.getBoundingClientRect().right + scrollX > document.documentElement.clientWidth
+        })
+        .map(el => [el.tagName, el.id, el.textContent.trim().slice(0, 35),
+          Math.round(el.getBoundingClientRect().right + scrollX)]).slice(0, 12))
+      console.log('PER-57 protrusions', stage, JSON.stringify(protrusions))
+    }
     widths.push([stage, dimensions])
     console.log('PER-57 page width', stage, JSON.stringify(dimensions))
   }
@@ -129,7 +141,7 @@ try {
       await page.waitForFunction(() => document.activeElement.scrollLeft > 0)
     }
     console.log('PER-57 Cedar projection table width', JSON.stringify(tableWidth))
-    await checkWidth('Cedar ' + choice + ' after keyboard table scroll')
+    await checkWidth('Cedar ' + choice + ' after projection check')
     await press('Tab')
     await focused(clear)
     await press('Enter')
