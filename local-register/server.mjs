@@ -38,6 +38,7 @@ const candidate = candidateConfig(process.env)
 const candidateOwner = candidate ? candidateOwnerConfig(process.env) : null
 const owner = candidate ? null : ownerConfig(process.env)
 if (candidateOwner && !(await candidateOwner())) throw new Error('Invalid synthetic candidate trust bundle.')
+const cancellationRehearsal = !candidate && !owner && process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1'
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
   database:'easywind_synthetic', password:'disposable-ci-only'}
@@ -104,9 +105,12 @@ async function sql(query, params = {}, privateRehearsal = false) {
 }
 const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   'id', id, 'date', to_char(effective, 'YYYY-MM-DD'), 'position', position::text,
-  'description', description, 'delta', delta::text)
+  'description', description, 'delta', delta::text${cancellationRehearsal ? `,
+  'cancelled', cancelled, 'tracking', EXISTS (SELECT 1 FROM check_intent AS i
+    WHERE i.account = e.account AND i.check_id = e.id)` : ''})
   ORDER BY effective, position, id COLLATE "C"), '[]'::json)
-  FROM read_scheduled_entries(:'account')`
+  FROM ${cancellationRehearsal ? `
+  (SELECT * FROM scheduled_entries WHERE account = :'account') AS e` : `read_scheduled_entries(:'account')`}`
 // The edit precheck shares the guarded bound path: it must not put even the
 // account literal in statement logs if a role setting drifts after startup.
 const read = () => candidate ?
@@ -221,6 +225,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && assets.has(assetPath) && !(candidate && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
       let content = await readFile(new URL(file, import.meta.url), 'utf8')
+      if (cancellationRehearsal && assetPath === '/') {
+        content = content.replace('<tbody id="entries">', '<tbody id="entries" data-cancellation-rehearsal>')
+      }
       if (candidate && assetPath === '/') {
         content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
           .replace('<script src="/statement-rehearsal.js"></script>', '')
@@ -265,6 +272,36 @@ const server = createServer(async (req, res) => {
     if (['/statement-rehearsal', '/statement-rehearsal/preview', '/statement-rehearsal/commit'].includes(req.url)) {
       if (candidate) return send(404, {error:'Not found.'})
       return await rehearsal(req, send, sql, body, origin(), account)
+    }
+    if (req.url === '/scheduled/cancellation') {
+      if (!cancellationRehearsal) return send(404, {error:'Not found.'})
+      if (req.method !== 'PUT') return send(405, {error:'Method not allowed.'})
+      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin() ||
+          req.headers['content-type'] !== 'application/json') return send(403, {error:'Use the local register to save.'})
+      const data = await body(req)
+      if (!data || Object.keys(data).sort().join(',') !== 'cancelled,id' ||
+          typeof data.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(data.id) ||
+          typeof data.cancelled !== 'boolean') return send(400, {error:'Invalid cancellation request.'})
+      // Serialize with schedule edits. The domain operation independently
+      // guards check tracking, including a concurrent intent insertion.
+      const outcome = (await sql(`BEGIN;
+        WITH entry AS (
+          SELECT delta, cancelled FROM scheduled_entries
+          WHERE account = :'account' AND id = :'id' FOR UPDATE
+        )
+        SELECT CASE
+          WHEN NOT EXISTS (SELECT FROM entry) THEN 'missing'
+          WHEN EXISTS (SELECT FROM check_intent WHERE account = :'account' AND check_id = :'id') THEN 'tracked'
+          WHEN :'desired'::boolean AND EXISTS (SELECT FROM entry WHERE delta >= 0) THEN 'not-payment'
+          ELSE set_scheduled_cancellation(:'account', :'id', :'desired'::boolean)
+        END;
+        COMMIT;`, {id:data.id, desired:String(data.cancelled)}, true)).trim().split('\n')
+      const result = outcome.at(-2)
+      if (result === 'missing') return send(404, {error:'Scheduled entry not found in this checking account.'})
+      if (result === 'tracked') return send(409, {error:'Tracked checks cannot be cancelled or restored here.'})
+      if (result === 'not-payment') return send(409, {error:'Only scheduled payments can be cancelled here.'})
+      if (outcome.at(-1) !== 'COMMIT' || !['accepted','replayed'].includes(result)) throw new Error()
+      return send(200, {cancelled:data.cancelled})
     }
     if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
     if (req.method === 'GET') return send(200, JSON.parse(await read()))
