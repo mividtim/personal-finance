@@ -130,6 +130,40 @@ const readRegister = statement => sql(`SELECT json_build_object(
   ) ORDER BY period_end), '[]'::json) FROM read_statement_closes(:'account')
   WHERE period_end BETWEEN DATE '2033-12-31' AND DATE '2034-12-31'));`, {statement})
 
+const readRange = (statement, end) => sql(`
+  WITH bounds AS (SELECT $1::text AS account, $2::date AS opening, $3::date AS ending),
+  selected_close AS (
+    SELECT c.* FROM bounds b CROSS JOIN LATERAL read_statement_closes(b.account) c
+    WHERE c.period_end = b.opening
+  ),
+  checks AS (
+    SELECT k.* FROM bounds b JOIN selected_close c ON NOT c.needs_review
+    CROSS JOIN LATERAL read_check_cutoff(b.account, b.opening, b.ending) k
+  )
+  SELECT json_build_object(
+    'entries', (${entryQuery.replace(":'account'", '$1')}
+      WHERE effective <= $3::date),
+    'checks', (SELECT coalesce(json_agg(json_build_object(
+      'id', check_id, 'assumed', to_char(assumed_on, 'YYYY-MM-DD'),
+      'posted', to_char(posted_on, 'YYYY-MM-DD'), 'source', posting_key,
+      'state', check_state, 'date', to_char(forecast_on, 'YYYY-MM-DD'), 'delta', forecast_delta::text
+    ) ORDER BY coalesce(posted_on, assumed_on), check_id COLLATE "C", posting_key COLLATE "C"), '[]'::json) FROM checks),
+    'closes', (SELECT coalesce(json_agg(json_build_object(
+      'date', to_char(period_end, 'YYYY-MM-DD'),
+      'balance', CASE WHEN NOT needs_review THEN approved_balance::text END
+    )), '[]'::json) FROM selected_close))
+` + String.raw`\bind :account :statement :end
+\g
+`, {statement, end})
+
+// Both dates are UTC calendar dates. The opening close is excluded;
+// the end date is included, with at most 366 projected days.
+function calendarDay(value) {
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return NaN
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0,10) === value ? time : NaN
+}
+
 async function body(req) {
   let raw = ''
   req.setEncoding('utf8')
@@ -179,6 +213,7 @@ const server = createServer(async (req, res) => {
       if (candidate && assetPath === '/') {
         content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
           .replace('<script src="/statement-rehearsal.js"></script>', '')
+          .replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
           .replace('Local PostgreSQL test only.', candidate.create ?
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
         if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
@@ -186,7 +221,17 @@ const server = createServer(async (req, res) => {
       return send(200, content, mime + '; charset=utf-8')
     }
     if ((req.url === '/register-state' || req.url.startsWith('/register-state?')) && req.method === 'GET') {
-      const requested = new URL(req.url, origin()).searchParams.get('statement') ?? ''
+      const params = new URL(req.url, origin()).searchParams
+      const requested = params.get('statement') ?? ''
+      if (params.has('end')) {
+        const end = params.get('end')
+        const days = (calendarDay(end) - calendarDay(requested)) / 86400000
+        if (candidate || params.getAll('statement').length !== 1 || params.getAll('end').length !== 1 ||
+            !Number.isInteger(days) || days < 1 || days > 366) {
+          return send(400, {error:'Invalid or unavailable forecast range.'})
+        }
+        return send(200, JSON.parse(await readRange(requested, end)))
+      }
       const statement = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : ''
       return send(200, JSON.parse(await readRegister(statement)))
     }

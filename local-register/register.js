@@ -12,8 +12,18 @@ const scopeNote = document.querySelector('#forecast-scope')
 const openingStatus = document.querySelector('#opening-status')
 const checkDetails = document.querySelector('#check-details')
 const checkList = document.querySelector('#check-list')
-let selected = new URL(location.href).searchParams.get('statement') ?? ''
-const lockOpening = locked => { openingChoice.disabled = applyOpening.disabled = locked }
+const rangeForm = document.querySelector('#forecast-range')
+let params = new URL(location.href).searchParams
+let selected = params.get('statement') ?? ''
+const hasRange = () => params.has('end')
+if (rangeForm && hasRange()) {
+  rangeForm.elements.close.value = selected
+  rangeForm.elements.end.value = params.get('end')
+}
+const lockOpening = locked => {
+  openingChoice.disabled = applyOpening.disabled = locked
+  if (rangeForm) for (const control of rangeForm.elements) control.disabled = locked
+}
 function clearForecast(message) {
   openingStatus.textContent = message
   summary.textContent = ''
@@ -26,9 +36,18 @@ function clearForecast(message) {
 openingForm.onsubmit = event => {
   event.preventDefault()
   selected = openingChoice.value
+  if (rangeForm) rangeForm.reset()
+  applyForecast(new URLSearchParams(selected ? {statement: selected} : {}))
+}
+if (rangeForm) rangeForm.onsubmit = event => {
+  event.preventDefault()
+  selected = rangeForm.elements.close.value
+  applyForecast(new URLSearchParams({statement:selected, end:rangeForm.elements.end.value}))
+}
+function applyForecast(next) {
+  params = next
   const url = new URL(location.href)
-  if (selected) url.searchParams.set('statement', selected)
-  else url.searchParams.delete('statement')
+  url.search = params
   history.replaceState(null, '', url)
   refresh().catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
 }
@@ -66,9 +85,14 @@ async function refresh() {
   lockOpening(true)
   save.disabled = true
   // Clear verified figures before attempting to revalidate the database snapshot.
-  if (selected) clearForecast('Checking statement close…')
+  if (selected || hasRange()) clearForecast('Checking statement close…')
   try {
-    const response = await fetch('/register-state?' + new URLSearchParams({statement: selected}))
+    const response = await fetch('/register-state?' + params)
+    if (hasRange() && response.status === 400) {
+      clearForecast('Enter a valid statement close and a later end date, up to 366 projected days. No forecast shown.')
+      save.disabled = false
+      return
+    }
     if (!response.ok) throw new Error('Read failed')
     const {entries, closes, checks} = await response.json()
     openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
@@ -160,7 +184,7 @@ async function refresh() {
       const nextDay = selected ? new Date(Date.parse(selected) + 86400000).toISOString().slice(0,10) : ''
       openingStatus.textContent = selected ?
         'Verified statement close ' + selected + ' · Opening ' + formatExactUsdCents(opening) +
-          ' · Forecast starts ' + nextDay :
+          ' · Forecast starts ' + nextDay + (hasRange() ? ' · Ends ' + params.get('end') : '') :
         'Fictional sample opening $1,000.00 (not a verified statement close)'
       const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
       const omitted = selected ? entries.filter(entry => !tracked.has(entry.id) && entry.date <= selected).length : 0
@@ -173,6 +197,7 @@ async function refresh() {
         'Ending ' + formatExactUsdCents(balance) +
         ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
     }
+    document.querySelector('#default-horizon').textContent = hasRange() ? 'Custom forecast range · Reserve $500.00' : '2034 forecast · Reserve $500.00'
     save.disabled = false
   } finally {
     lockOpening(false)

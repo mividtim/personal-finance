@@ -149,7 +149,7 @@ try {
     originalReceiptDelta:'-4201', editedRowDelta:'-4202'}))
   psql("SELECT create_scheduled_entry('fictional-checking','during-period','2034-01-14',1,'During statement',-10000)")
   psql("SELECT create_scheduled_entry('fictional-checking','on-close','2034-01-15',1,'On close date',-20000)")
-  psql("SELECT create_scheduled_entry('fictional-checking','beyond-horizon','2035-01-01',1,'Beyond horizon',-99999)")
+  psql("SELECT create_scheduled_entry('fictional-checking','beyond-horizon','2035-01-03',1,'Beyond horizon',-99999)")
   await nextPage.reload()
   const choice = nextPage.getByLabel('Forecast opening')
   await choice.locator('option[value="2034-01-15"]').waitFor({state:'attached'})
@@ -254,6 +254,92 @@ try {
   await afterCheckRestart.locator('#opening-status').filter({hasText:juneOpening}).waitFor()
   assert.equal(await afterCheckRestart.locator('#forecast').textContent(), checkForecast)
   assert.deepEqual(await details(afterCheckRestart).allTextContents(), await details(fresh).allTextContents())
+
+  // Keep the prior default-horizon scenarios intact and use a distinct, late-year close.
+  psql(`
+    INSERT INTO checkpoints (account, through_day, balance)
+      VALUES ('fictional-checking','2034-11-30',100007);
+    SELECT create_scheduled_entry('fictional-checking','winter-matched','2034-12-30',99,'December matched check',-1001);
+    SELECT create_scheduled_entry('fictional-checking','winter-bill','2034-12-31',1,'December scheduled bill',-10002);
+    SELECT create_scheduled_entry('fictional-checking','winter-outstanding','2034-12-31',99,'January outstanding check',-2003);
+    SELECT create_scheduled_entry('fictional-checking','winter-pay','2035-01-02',1,'January scheduled pay',3004);
+    SELECT create_scheduled_entry('fictional-checking','winter-outside','2035-01-03',1,'Past requested end',-90001);
+    SELECT create_scheduled_entry('fictional-other','winter-other','2035-01-01',1,'Other account winter',-999999);
+    SELECT record_check_intent('fictional-checking','winter-matched','2035-01-01');
+    SELECT record_check_intent('fictional-checking','winter-outstanding','2035-01-01');
+    INSERT INTO workbook_entries VALUES
+      ('winter-check','checks',2,'fictional-checking','2034-12-31','December check posting',-1001);
+    SELECT record_check_observation('fictional-checking','winter-check','checks',2);
+    SELECT confirm_check_match('fictional-checking','winter-check','checks',2,'winter-matched');
+    SELECT approve_statement_close('fictional-checking','2034-12-01','2034-12-30','fixture','browser-winter',100007);
+  `)
+  // Check intent pins the original row's effective date and amount. A
+  // supported edit cannot move the matched row past its in-range posting.
+  psql(`
+    DO $proof$
+    BEGIN
+      PERFORM edit_scheduled_entry('fictional-checking','winter-matched','2035-01-03',99,'December matched check',-1001);
+      RAISE EXCEPTION 'Expected the check intent foreign key to refuse a date change';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END $proof$;
+  `)
+  assert.equal(psql("SELECT effective FROM read_scheduled_entries('fictional-checking') WHERE id='winter-matched'"), '2034-12-30')
+  const rangePage = await browser.newPage()
+  await rangePage.goto(server.url)
+  await rangePage.locator('#opening-status').filter({hasText:'Fictional sample opening'}).waitFor()
+  const defaultProjection = await rangePage.locator('#forecast').textContent()
+  const openDate = rangePage.getByLabel('Statement close date')
+  const endDate = rangePage.getByLabel('Forecast end date')
+  const applyRange = rangePage.getByRole('button', {name:'Apply date range'})
+  const rangeStatus = rangePage.locator('#opening-status')
+  const rangeForecast = rangePage.locator('#forecast')
+  const rangeOpening = 'Verified statement close 2034-12-30 · Opening $1,000.07 · Forecast starts 2034-12-31 · Ends 2035-01-02'
+  const rangeProjection = 'Ending $900.05 · Low $870.01 · On target'
+  const expectedRows = [
+    ['2034-12-31','December matched check (Matched and posted)','$990.06'],
+    ['2034-12-31','December scheduled bill','$890.04'],
+    ['2035-01-01','January outstanding check (Outstanding)','$870.01'],
+    ['2035-01-02','January scheduled pay','$900.05'],
+  ]
+  const assertRange = async () => {
+    await rangeStatus.filter({hasText:rangeOpening}).waitFor()
+    assert.equal(await rangeForecast.textContent(), rangeProjection)
+    const actual = await rangePage.locator('#entries tr').evaluateAll(rows => rows
+      .map(row => [0,2,4].map(column => row.cells[column].textContent))
+      .filter(([, , balance]) => balance !== '—'))
+    assert.deepEqual(actual, expectedRows)
+    assert.equal(await rangePage.locator('#entries').getByText(/Past requested end|Beyond horizon|Other account winter/).count(), 0)
+  }
+  await openDate.fill('2034-12-30')
+  await endDate.fill('2035-01-02')
+  await applyRange.click()
+  await assertRange()
+  assert.equal(new URL(rangePage.url()).search, '?statement=2034-12-30&end=2035-01-02')
+  await rangePage.reload()
+  await assertRange()
+  assert.equal(await openDate.inputValue(), '2034-12-30')
+  assert.equal(await endDate.inputValue(), '2035-01-02')
+  await endDate.fill('2034-12-29')
+  await applyRange.click()
+  await rangeStatus.filter({hasText:'No forecast shown.'}).waitFor()
+  assert.equal(await rangeForecast.textContent(), '')
+  assert.ok((await balances(rangePage).allTextContents()).every(v => v === '—'))
+  for (const [statement, end] of [['2034-02-30','2034-03-01'], ['2034-12-30','2036-01-02'],
+    ['', '2035-01-02'], ['2034-12-30',''], ['2034-12-30','2034-12-30']]) {
+    const query = new URLSearchParams({statement, end})
+    assert.equal((await rangePage.request.get(server.url + '/register-state?' + query)).status(), 400)
+  }
+  await rangePage.goto(server.url + '/?statement=2034-12-29&end=2035-01-02')
+  await rangeStatus.filter({hasText:'Statement close unavailable for this checking account'}).waitFor()
+  assert.equal(await rangeForecast.textContent(), '')
+  await rangePage.locator('#opening-choice').selectOption('')
+  await rangePage.getByRole('button', {name:'Apply opening'}).click()
+  await rangeStatus.filter({hasText:'Fictional sample opening'}).waitFor()
+  assert.equal(await rangeForecast.textContent(), defaultProjection)
+  console.log(JSON.stringify({revision, node:process.version, chromium:browser.version(), rangeOpening,
+    rangeProjection, runningBalances:expectedRows.map(row => [row[0],row[2]]), reloadedInBrowser:true,
+    rejected:['reversed','invalid calendar day','overlong','missing close','missing end','empty projection','unavailable close'],
+    staleBalancesCleared:true, trackedEffectiveDateChangeRefused:true, defaultProjection}))
 
   psql(`
     SELECT create_scheduled_entry('fictional-checking','july-expired','2034-07-02',1,'July unresolved check',-2500);
