@@ -1,0 +1,39 @@
+name: CSV period PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  csv-period-postgres:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: statement_smoke
+          POSTGRES_PASSWORD: disposable-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d statement_smoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify atomic CSV period staging on real PostgreSQL
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          pg() { docker exec -i "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d statement_smoke "$@"; }
+          pg -c 'SELECT version()'
+          pg < db/001.sql
+          pg < db/004-statement-close.sql
+          pg < db/006-csv-period.sql
+          pg < db/006-csv-period.sql
+          pg < tests/postgres-csv-period.sql
+          test "$(pg -Atc "SELECT period_end, approved_balance, needs_review FROM read_statement_closes('cedar')")" = '2034-03-31|9007199254741043|t'
+          test "$(pg -Atc "SELECT count(*) FROM workbook_entries w JOIN csv_period_batches b ON w.workbook = jsonb_build_array('csv-period-v1', b.account, b.batch_key)::text WHERE w.account = 'cedar'")" = '2'
+          echo 'Fresh PostgreSQL connections read the committed checkpoint and both provenance rows.'
