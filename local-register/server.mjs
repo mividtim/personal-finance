@@ -226,7 +226,7 @@ const server = createServer(async (req, res) => {
       }
     }
     const assetPath = req.url.startsWith('/?') ? '/' : req.url
-    if (req.method === 'GET' && assets.has(assetPath) && !(candidate && assetPath === '/statement-rehearsal.js')) {
+    if (req.method === 'GET' && assets.has(assetPath) && !((candidate || owner) && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
       let content = await readFile(new URL(file, import.meta.url), 'utf8')
       if (cancellationRehearsal && assetPath === '/') {
@@ -235,10 +235,12 @@ const server = createServer(async (req, res) => {
       if (checkIntentRehearsal && assetPath === '/') {
         content = content.replace('<tbody id="entries"', '<tbody id="entries" data-check-intent-rehearsal')
       }
-      if (candidate && assetPath === '/') {
+      if ((candidate || owner) && assetPath === '/') {
         content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
           .replace('<script src="/statement-rehearsal.js"></script>', '')
-          .replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
+      }
+      if (candidate && assetPath === '/') {
+        content = content.replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
           .replace('Local PostgreSQL test only.', candidate.create ?
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
         if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
@@ -279,7 +281,7 @@ const server = createServer(async (req, res) => {
       return send(200, JSON.parse(await readRegister(statement)))
     }
     if (['/statement-rehearsal', '/statement-rehearsal/preview', '/statement-rehearsal/commit'].includes(req.url)) {
-      if (candidate) return send(404, {error:'Not found.'})
+      if (candidate || owner) return send(404, {error:'Not found.'})
       return await rehearsal(req, send, sql, body, origin(), account)
     }
     if (req.url === '/scheduled/check-intent') {

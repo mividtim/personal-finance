@@ -47,6 +47,13 @@ try {
   await wait(page,'#rehearsal-period','2034-02-27 through 2034-03-01')
   const preview = page.getByRole('button',{name:'Preview statement without saving'})
   const commit = page.getByRole('button',{name:'Commit fictional statement'})
+  const firstPicker = page.locator('#rehearsal-fixture')
+  await firstPicker.selectOption('cedar-followup-v1')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Opening must match the approved, valid first Cedar statement close.')
+  assert.equal(await commit.isDisabled(),true)
+  assert.equal(snapshot(),'0|0|0||')
+  await firstPicker.selectOption('cedar-walkthrough-v1')
   const closing = page.getByLabel('Statement closing ($)')
   assert.equal(await page.locator('#rehearsal-rows li').count(),3)
   assert.equal(await commit.isDisabled(),true)
@@ -131,6 +138,64 @@ try {
   await wait(fresh,'#opening-status',verified)
   await wait(fresh,'#forecast',original)
   assert.equal(snapshot(),'1|3|1|255000|f')
+  const picker = fresh.locator('#rehearsal-fixture')
+  const second = 'cedar-followup-v1'
+  const secondBalances = {fixture:second, opening:'2550.00', closing:'2800.01'}
+  const send = (mode, data) => fresh.evaluate(async ({mode,data}) => (await fetch(
+    '/statement-rehearsal/' + mode,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+    })).status,{mode,data})
+  await picker.waitFor()
+  assert.deepEqual(await picker.locator('option').evaluateAll(options => options.map(o => o.value)),
+    ['cedar-walkthrough-v1',second])
+  assert.equal(await picker.inputValue(),'cedar-walkthrough-v1')
+  const freshPreview = fresh.getByRole('button',{name:'Preview statement without saving'})
+  const freshCommit = fresh.locator('#rehearsal-commit')
+  await freshPreview.click()
+  await wait(fresh,'#rehearsal-result','Ready to commit.')
+  const switchWrites = []
+  const trackWrites = request => { if (request.method() !== 'GET') switchWrites.push(request.method()) }
+  fresh.on('request',trackWrites)
+  await picker.selectOption(second)
+  assert.equal(await freshCommit.isDisabled(),true)
+  assert.equal(await fresh.locator('#rehearsal-result').textContent(),'')
+  assert.deepEqual(switchWrites,[])
+  fresh.off('request',trackWrites)
+  await wait(fresh,'#rehearsal-period','2034-03-02 through 2034-03-31')
+  assert.equal(await fresh.getByLabel('Statement opening ($)').inputValue(),'2550.00')
+  assert.equal(await fresh.getByLabel('Statement closing ($)').inputValue(),'2800.01')
+  assert.deepEqual(await fresh.locator('#rehearsal-rows li').allTextContents(),[
+    '2034-03-02 · Demo payroll · 40000¢','2034-03-15 · Demo groceries · -12501¢',
+    '2034-03-31 · Demo transit pass · -2498¢'
+  ])
+  await freshPreview.click()
+  await wait(fresh,'#rehearsal-result','Calculated closing: 280001¢. Discrepancy: 0¢. Ready to commit.')
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  await fresh.getByLabel('Statement opening ($)').fill('2550.01')
+  await freshPreview.click()
+  await wait(fresh,'#rehearsal-result','Opening must match the approved, valid first Cedar statement close.')
+  assert.equal(await freshCommit.isDisabled(),true)
+  for (const mode of ['preview','commit']) {
+    assert.equal(await send(mode,{...secondBalances, opening:'2550.01', closing:'2800.02'}),422)
+    for (const data of [
+      {...secondBalances, fixture:'unknown'},
+      {...secondBalances, batch:second}, {...secondBalances, start:'2034-02-01'},
+      {...secondBalances, end:'2034-04-01'}, {...secondBalances, rows:[]},
+      {...secondBalances, opening:'1000000000000.00'}
+    ]) assert.equal(await send(mode,data),400)
+  }
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  assert.equal(await fresh.locator('#forecast').textContent(),original)
+  await fresh.getByLabel('Statement opening ($)').fill('2550.00')
+  await freshPreview.click()
+  await freshCommit.click()
+  await wait(fresh,'#rehearsal-result','Fictional statement committed.')
+  assert.equal(snapshot(),'2|6|2|255000|f')
+  assert.equal(db("SELECT balance FROM checkpoints WHERE account='fictional-checking' AND through_day='2034-03-31'"),'280001')
+  assert.equal(await fresh.locator('#rehearsal-open').getAttribute('href'),'/?statement=2034-03-31')
+  await freshCommit.click()
+  await wait(fresh,'#rehearsal-result','Already committed. No duplicate rows.')
+  assert.equal(snapshot(),'2|6|2|255000|f')
   const container = process.env.REHEARSAL_POSTGRES_CONTAINER
   if (process.env.GITHUB_ACTIONS === 'true') assert.ok(container, 'Hosted database log check requires its service container')
   if (container) {
@@ -141,7 +206,7 @@ try {
     const logs = capture.stdout + capture.stderr
     assert.ok(logs.includes('database system is ready to accept connections'), 'Database log capture lacked startup evidence')
     const noFixtureContents = !['Demo reimbursement','Demo groceries','Demo transit pass',
-      'cedar-walkthrough-v1','237501','255001'].some(marker => logs.includes(marker))
+      'cedar-walkthrough-v1','237501','255001','Demo payroll','cedar-followup-v1','280001','280002'].some(marker => logs.includes(marker))
     assert.ok(noFixtureContents, 'Disposable PostgreSQL logs contained a transaction or balance canary')
     console.log('PASS: database logs captured; no transaction or balance canaries after confirmed refusal and conflict.')
   }
@@ -150,6 +215,7 @@ try {
     chromium:browser.version(), postgres:db('SHOW server_version'), previewWrote:false,
     acceptedCents:'255000', ledgerRows:3, batches:1, approvedCloses:1, replayAddedRows:0,
     cedarWorksheetStaged:2, cedarWorksheetExcluded:3, cedarRangeRefused:true, worksheetWrote:false,
+    secondFixturePreviewCents:280001, secondFixtureApprovedCloseCents:280001, earlierCloseStillValid:true, fixtureSwitchWrote:false, wrongOpeningAndOverridesRefused:true,
     mismatchRefused:true, databaseConflictRefused:true, savedForecastPreserved:true, freshAppAndBrowser:true
   }))
 } finally {

@@ -71,10 +71,19 @@ The panel previews the bundled Cedar walkthrough without writing. Confirm
 the independently supplied statement balances, then commit explicitly and
 open the saved statement forecast. You can retry the same batch without
 duplicating postings. This panel is off by default and not offered in the
-restricted PG18 rehearsal. There is no file picker or import of user data.
+restricted PG18 rehearsal, the signed modes, or the static demo. There is no
+file picker or import of user data.
+
+The default remains `cedar-walkthrough-v1` (2034-02-27 through 2034-03-01,
+237500¢ opening, 255000¢ close). Select `cedar-followup-v1` to rehearse
+2034-03-02 through 2034-03-31. The independent fictional opening is 255000¢
+and the expected close is 280001¢. Its only postings are March 2 Demo payroll
+(+40000¢), March 15 Demo groceries (-12501¢), and March 31 Demo transit pass
+(-2498¢). Selection clears the preview and writes nothing. The first close
+must already be approved and valid to preview or commit the follow-up.
 
 The disposable full-role import session suppresses SQL and error-value logging
-for the commit connection only. This setting never applies to the regular
+for the balance validation and commit connections only. This setting never applies to the regular
 register or the restricted restore. Hosted tests inspect database logs without
 printing them and fail if a fixture transaction or balance canary appears.
 
