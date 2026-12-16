@@ -58,7 +58,7 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION read_active_scheduled_entries(a text)
-RETURNS TABLE (account text, id text, effective date, position bigint, description text, delta bigint)
+RETURNS TABLE (account text, id text, effective date, "position" bigint, description text, delta bigint)
 LANGUAGE sql STABLE AS $$
   SELECT s.account, s.id, s.effective, s.position, s.description, s.delta
   FROM scheduled_entries s WHERE s.account = a AND NOT s.cancelled

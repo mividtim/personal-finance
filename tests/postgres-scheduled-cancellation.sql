@@ -17,9 +17,13 @@ BEGIN
     WHERE s.id = 'payment';
   IF original_row IS NULL THEN RAISE EXCEPTION 'Existing payment was not active'; END IF;
 
-  IF set_scheduled_cancellation('fictional-checking','payment',true) <> 'accepted'
-     OR set_scheduled_cancellation('fictional-checking','payment',true) <> 'replayed'
-     OR EXISTS (SELECT FROM read_active_scheduled_entries('fictional-checking') WHERE id='payment')
+  IF set_scheduled_cancellation('fictional-checking','payment',true) <> 'accepted' THEN
+    RAISE EXCEPTION 'Cancellation not accepted';
+  END IF;
+  IF set_scheduled_cancellation('fictional-checking','payment',true) <> 'replayed' THEN
+    RAISE EXCEPTION 'Cancellation replay not accepted';
+  END IF;
+  IF EXISTS (SELECT FROM read_active_scheduled_entries('fictional-checking') WHERE id='payment')
      OR NOT EXISTS (SELECT FROM read_active_scheduled_entries('other') WHERE id='payment')
      OR (SELECT to_jsonb(s) - 'cancelled' FROM read_scheduled_entries('fictional-checking') s
          WHERE id='payment') IS DISTINCT FROM original_row THEN

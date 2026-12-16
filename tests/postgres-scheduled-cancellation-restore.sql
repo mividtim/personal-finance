@@ -7,8 +7,10 @@ BEGIN
   IF EXISTS (SELECT FROM read_active_scheduled_entries('fictional-checking') WHERE id='payment') THEN
     RAISE EXCEPTION 'Cancellation not durable';
   END IF;
-  IF set_scheduled_cancellation('fictional-checking','payment',false) <> 'accepted'
-     OR set_scheduled_cancellation('fictional-checking','payment',false) <> 'replayed' THEN
+  IF set_scheduled_cancellation('fictional-checking','payment',false) <> 'accepted' THEN
+    RAISE EXCEPTION 'Restore not accepted';
+  END IF;
+  IF set_scheduled_cancellation('fictional-checking','payment',false) <> 'replayed' THEN
     RAISE EXCEPTION 'Restore not idempotent';
   END IF;
   SELECT snapshot INTO after_rows FROM unchanged_financial_state;
