@@ -68,6 +68,8 @@ try {
   await commit.click()
   await wait(page,'#rehearsal-result','Already committed. No duplicate rows.')
   assert.equal(state(),committed)
+  // Reload to populate the saved-close picker from the committed database state.
+  await page.reload()
   await page.getByLabel('Saved statement close').selectOption('2034-03-01')
   await page.getByLabel('Forecast end date').fill('2034-03-10')
   await button(page,'Apply date range').click()
@@ -100,6 +102,18 @@ try {
   await button(page,'Apply date range').click()
   await wait(page,'#forecast','Projection withheld')
   const beforeMatch = state()
+  // Compare all durable state except the one observation link that may change.
+  const history = () => db(`SELECT md5(jsonb_build_array(
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM workbook_entries t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM checkpoints t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM statement_close_provenance t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM csv_period_batches t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_entries t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_create_receipts t),
+    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM check_intent t),
+    (SELECT jsonb_agg(to_jsonb(t) - 'match_id' ORDER BY to_jsonb(t) - 'match_id') FROM check_observation t)
+  )::text)`)
+  const beforeLink = history()
   await button(page,'Review posted match: Cedar cycle check').click()
   const choice = page.getByLabel('Existing posted transaction')
   await choice.waitFor()
@@ -116,6 +130,7 @@ try {
   await forecast(page,'2,424.99')
   assert.equal(snapshot(),'1|3|1|255000|f')
   assert.equal(db("SELECT count(*) FROM check_observation WHERE match_id IS NOT NULL AND workbook='cedar-cycle-observed'"),'1')
+  assert.equal(history(),beforeLink)
   const matched = state()
   const {pathname,search} = new URL(page.url())
   const pid = server.app.pid
