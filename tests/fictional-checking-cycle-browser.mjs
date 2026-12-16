@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chromium } from 'playwright'
 
@@ -27,7 +27,7 @@ const stop = async app => {
   await exited
 }
 
-const state = () => db(`SELECT md5(jsonb_build_array(
+const state = (hideMatch = false) => db(`SELECT md5(jsonb_build_array(
   (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM workbook_entries t),
   (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM checkpoints t),
   (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM statement_close_provenance t),
@@ -35,13 +35,36 @@ const state = () => db(`SELECT md5(jsonb_build_array(
   (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_entries t),
   (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_create_receipts t),
   (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM check_intent t),
-  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM check_observation t)
+  (SELECT jsonb_agg(j ORDER BY j) FROM (SELECT to_jsonb(t)
+    ${hideMatch ? "- 'match_id'" : ''} AS j FROM check_observation t) observations)
+)::text)`)
+const otherAccount = () => db(`SELECT md5(jsonb_build_array(
+  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_entries t WHERE account='fictional-other'),
+  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM checkpoints t WHERE account='fictional-other'),
+  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM workbook_entries t WHERE account='fictional-other'),
+  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_create_receipts t WHERE account='fictional-other'),
+  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM check_intent t WHERE account='fictional-other'),
+  (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM check_observation t WHERE account='fictional-other')
 )::text)`)
 const wait = (page, selector, hasText) => page.locator(selector).filter({hasText}).waitFor()
 const button = (page, name) => page.getByRole('button', {name, exact:true})
 const scheduleRow = page => page.locator('#entries tr').filter({hasText:'Cedar cycle check'})
 const forecast = (page, balance) => wait(page,'#forecast','Ending $'+balance+' · Low $'+balance+' · On target')
+const comparison = page => page.getByRole('table',{name:'Saved and staged forecast comparison'})
+const compare = async (page, expected) => {
+  await button(page,'Compare fictional worksheet').click()
+  await page.getByRole('heading',{name:'Fictional Cedar Worksheet',exact:true}).waitFor()
+  await wait(page,'#worksheet-preview output','2 staged · 3 excluded')
+  await comparison(page).waitFor()
+  assert.deepEqual(await comparison(page).locator('tbody tr').evaluateAll(rows =>
+    rows.map(row => Array.from(row.cells, cell => cell.textContent))), expected)
+  assert.deepEqual(await page.locator('#worksheet-preview li').allTextContents(), [
+    '2034-03-02 · Cedar planned supplies · -$12.34',
+    '2034-03-03 · Cedar planned refund · $5.67'
+  ])
+}
 db("INSERT INTO checkpoints (account,through_day,balance) VALUES ('fictional-checking','2034-02-26',237500);")
+const otherBefore = otherAccount()
 const browser = await chromium.launch()
 let server
 try {
@@ -75,9 +98,10 @@ try {
   await button(page,'Apply date range').click()
   await wait(page,'#opening-status','Verified statement close 2034-03-01 · Opening $2,550.00 · Forecast starts 2034-03-02')
   await forecast(page,'2,550.00')
-  await button(page,'Compare fictional worksheet').click()
-  await wait(page,'#worksheet-preview output','The worksheet cutoff does not match the applied close.')
-  assert.equal(await page.getByRole('table',{name:'Saved and staged forecast comparison'}).isVisible(),false)
+  await compare(page, [
+    ['Ending','$2,550.00','$2,543.33'],
+    ['Lowest','$2,550.00','$2,537.66']
+  ])
   assert.equal(state(),committed)
   await forecast(page,'2,550.00')
 
@@ -103,24 +127,14 @@ try {
   await wait(page,'#forecast','Projection withheld')
   const beforeMatch = state()
   // Compare all durable state except the one observation link that may change.
-  const history = () => db(`SELECT md5(jsonb_build_array(
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM workbook_entries t),
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM checkpoints t),
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM statement_close_provenance t),
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM csv_period_batches t),
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_entries t),
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM scheduled_create_receipts t),
-    (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM check_intent t),
-    (SELECT jsonb_agg(to_jsonb(t) - 'match_id' ORDER BY to_jsonb(t) - 'match_id') FROM check_observation t)
-  )::text)`)
-  const beforeLink = history()
+  const beforeLink = state(true)
   await button(page,'Review posted match: Cedar cycle check').click()
   const choice = page.getByLabel('Existing posted transaction')
   await choice.waitFor()
   assert.equal(await choice.inputValue(),'')
   assert.equal(await choice.locator('option').count(),2)
   assert.equal(state(),beforeMatch)
-  await choice.selectOption('0')
+  await choice.selectOption({label:'2034-03-06 / -$125.01 / cedar-cycle-observed / checking / row 2'})
   await button(page,'Confirm posted match').click()
   await wait(page,'#status','Posted match confirmed.')
   await wait(page,'#check-list','Posted 2034-03-06')
@@ -130,8 +144,13 @@ try {
   await forecast(page,'2,424.99')
   assert.equal(snapshot(),'1|3|1|255000|f')
   assert.equal(db("SELECT count(*) FROM check_observation WHERE match_id IS NOT NULL AND workbook='cedar-cycle-observed'"),'1')
-  assert.equal(history(),beforeLink)
+  assert.equal(state(true),beforeLink)
   const matched = state()
+  await compare(page, [
+    ['Ending','$2,424.99','$2,418.32'],
+    ['Lowest','$2,424.99','$2,418.32']
+  ])
+  assert.equal(state(),matched)
   const {pathname,search} = new URL(page.url())
   const pid = server.app.pid
   await stop(server.app)
@@ -142,14 +161,35 @@ try {
   await forecast(fresh,'2,424.99')
   await wait(fresh,'#check-list','Posted 2034-03-06')
   assert.equal(await fresh.locator('#worksheet-preview output').textContent(),'')
+  assert.equal(await comparison(fresh).isVisible(),false)
+  assert.equal(await button(fresh,'Compare fictional worksheet').isDisabled(),true)
   assert.equal(state(),matched)
+  await button(fresh,'Apply date range').click()
+  await compare(fresh, [
+    ['Ending','$2,424.99','$2,418.32'],
+    ['Lowest','$2,424.99','$2,418.32']
+  ])
+  assert.equal(state(),matched)
+  assert.equal(otherAccount(),otherBefore)
+  const container = process.env.REHEARSAL_POSTGRES_CONTAINER
+  if (process.env.GITHUB_ACTIONS === 'true') assert.ok(container,'Hosted run requires the disposable database container')
+  if (container) {
+    assert.match(container,/^[0-9a-f]{12,64}$/)
+    const logs = spawnSync('docker',['logs',container],{encoding:'utf8'})
+    assert.equal(logs.status,0,'Could not inspect disposable PostgreSQL logs')
+    const captured = logs.stdout + logs.stderr
+    assert.ok(captured.includes('database system is ready to accept connections'),'Missing startup log evidence')
+    assert.ok(!['Demo groceries','Cedar cycle check','Cedar cycle posting','Cedar planned supplies','cedar-walkthrough-v1']
+      .some(canary => captured.includes(canary)),'Database logs contained a fixture canary')
+  }
   console.log(JSON.stringify({
     revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     node:process.version, chromium:browser.version(), postgres:db('SHOW server_version'),
     closeCents:255000, mismatchRefusedWithoutWrites:true, importedRows:3, replayAddedRows:0,
-    worksheetRefusedWithoutWrites:true, worksheetCutoffMismatch:true,
+    stagedCents:[-1234,567], stagedEndingBeforeCheckCents:254333, stagedLowBeforeCheckCents:253766,
+    stagedEndingAndLowAfterMatchCents:241832, stagingWrote:false, stagingClearedOnRestart:true,
     expected:'2034-03-07', posted:'2034-03-06', endingAndLowCents:242499,
-    matchedPostings:1, oneCharge:true, freshAppAndBrowser:true
+    matchedPostings:1, dbCanariesAbsent:!!container, otherAccountUnchanged:true, oneCharge:true, freshAppAndBrowser:true
   }))
 } finally {
   await browser.close()

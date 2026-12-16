@@ -37,4 +37,5 @@ jobs:
       - name: Rehearse Cedar lifecycle in Chromium across app restart
         env:
           SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          REHEARSAL_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node tests/fictional-checking-cycle-browser.mjs
