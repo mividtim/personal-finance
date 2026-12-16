@@ -25,6 +25,17 @@
 <p><output id="opening-status" aria-live="polite"></output></p>
 <p id="forecast-scope" hidden></p>
 <p><output id="forecast" aria-live="polite"></output></p>
+<section id="worksheet-preview" hidden>
+  <h2>Fictional Paper Harbor worksheet</h2>
+  <p>Read-only; does not change saved entries. Staged payments follow saved effects on the same day.</p>
+  <button type="button" disabled>Compare fictional worksheet</button>
+  <p><output aria-live="polite"></output></p>
+  <ul></ul>
+  <table aria-label="Saved and staged forecast comparison" hidden>
+    <thead><tr><th scope="col">Balance</th><th scope="col">Saved forecast</th><th scope="col">With staged payments</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
 <section id="check-details" hidden>
   <h2>Tracked checks for this statement close</h2>
   <ul id="check-list"></ul>
