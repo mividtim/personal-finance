@@ -43,6 +43,15 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
       Reload the preview to clear the CSV and start over.</li>
   </ul>
 </nav>
+<nav aria-labelledby="demo-examples-heading">
+  <h2 id="demo-examples-heading">Examples</h2>
+  <p>Optional offline demos with fictional data. No accounts or services are connected.</p>
+  <ul>
+    <li><a href="payroll-sample.html">Fictional payroll split</a> shows how net pay is divided and how checking deposits feed a checking-only forecast.</li>
+    <li><a href="card-utilization-sample.html">Fictional card utilization</a> shows how a payment changes utilization, with cash reserves shown separately.</li>
+    <li><a href="sync-replay.html">Synthetic bank replay</a> walks through pending card holds and posted transactions using a bundled fixture.</li>
+  </ul>
+</nav>
 <section aria-live="polite"></section>
 <small><label>Cash reserve ($) <input id="reserve" type="number" min="0" max="99999999" step=".01" value="1000" required></label> · The highlighted balances mark the forecast low.</small>
 <form id="entry-form"><input aria-label="Date" type="date" max="9999-12-31" required id="day">
