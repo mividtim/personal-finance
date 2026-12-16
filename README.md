@@ -83,3 +83,17 @@ See SPEC.md, ARCHITECTURE.md and ROADMAP.md.
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+
+
+### Synthetic candidate owner matching
+
+The synthetic candidate's `SCHEDULE_GATEWAY_CONFIG` accepts either
+`{issuer, audience, ownerSubject}` (subject-pinned) or
+`{issuer, audience, ownerEmail}` (an explicit opt-in). Configure exactly one,
+before startup. The email mode compares one exact, case-sensitive address against
+the [identity-provider-verified email in the signed Cloudflare application token](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/).
+Forwarded identity headers, machine identities, and mismatched subjects in
+subject-pinned mode cannot grant access. Developer/fixture mode remains
+subject-pinned. Email mode relies on the identity provider's control of the
+address, including any later reassignment. This synthetic test does not establish
+live identity mapping, non-owner denial at the edge, or deployment readiness.

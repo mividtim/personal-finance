@@ -96,6 +96,11 @@ try {
     refuse({[key]:undefined})
   }
   refuse({SCHEDULE_GATEWAY_CONFIG:JSON.stringify(cfg)})
+  const ownerEmail = 'owner@example.invalid'
+  for (const matcher of [{ownerSubject,ownerEmail},{},{ownerEmail:''},{ownerEmail:' '+ownerEmail},
+    {ownerEmail:['owner@example.invalid']},{ownerEmail:'*@example.invalid'}]) {
+    refuse({SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,...matcher})})
+  }
   install('{bad startup bundle')
   refuse({})
   install(initial)
@@ -268,6 +273,30 @@ try {
   install(snapshot([{...next,notBefore:now-10}],now-10))
   assert.equal(await get(rotated),200)
   assert.equal(await get(owner),403)
+  await stop()
+  await start({...create,SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerEmail})})
+  const emailOwner = token('synthetic-human','next',nextKeys)
+  privateCanaries.push(emailOwner,ownerEmail,'synthetic-human','nonowner@example.invalid')
+  assert.equal(await get(emailOwner),200)
+  for (const claims of [{email:'nonowner@example.invalid'},{email:undefined},{email:'OWNER@example.invalid'},
+    {aud:['different']},{iss:'https://different.example'},{type:'org'},{exp:now},{sub:undefined},
+    {sub:' '},{sub:'\\u0000'},{sub:'',email:undefined,nbf:undefined,common_name:'machine.access'},
+    {common_name:'machine.access'}]) {
+    const denied = token('synthetic-human','next',nextKeys,claims)
+    privateCanaries.push(denied)
+    assert.equal(await get(denied),403)
+    assert.equal(await write({[header]:denied}),403)
+  }
+  assert.equal(await get(token('synthetic-human','next',keys)),403)
+  assert.equal(await write({[header]:'','Cf-Access-Authenticated-User-Email':ownerEmail},'GET','/'),403)
+  assert.equal(current(),'-345')
+  proxyAssertion = emailOwner
+  const emailPage = await open()
+  await emailPage.getByText('Candidate retry bill',{exact:true}).waitFor()
+  assert.ok(!emailPage.url().includes(ownerEmail))
+  assert.ok(!(await emailPage.locator('body').innerText()).includes(ownerEmail))
+  await emailPage.close()
+  console.log('Candidate explicit signed-email owner allowed; invalid identities refused by HTTP with prior state unchanged.')
   console.log('Candidate generated-key overlap, retirement, timed eligibility, invalid/stale/missing refresh, recovery and route protection verified.')
   console.log('Candidate HTTPS Chromium edit, restricted create, lost response, field lock, fresh-process replay, conflict, and direct-write denials verified.')
 } finally {

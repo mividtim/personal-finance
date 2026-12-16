@@ -3,6 +3,8 @@ import {open} from 'node:fs/promises'
 import {isAbsolute} from 'node:path'
 import {createHash, createPublicKey} from 'node:crypto'
 
+import {isAccessOwnerEmail} from '../src/auth/access-owner.mjs'
+
 const maxBytes = 8192
 const maxLifetimeSeconds = 7 * 24 * 60 * 60
 const exact = (value, fields) => value && typeof value === 'object' &&
@@ -18,7 +20,9 @@ export function candidateOwnerConfig(env) {
     if (env.SCHEDULE_GATEWAY_OWNER !== '1' || !path || path.length > 4096 || !isAbsolute(path) ||
         !raw || raw.length > 2048) throw new Error()
     const identity = JSON.parse(raw)
-    if (!exact(identity,['issuer','audience','ownerSubject']) || !Object.values(identity).every(text) ||
+    const pinned = exact(identity,['issuer','audience','ownerSubject']) && text(identity.ownerSubject)
+    const byEmail = exact(identity,['issuer','audience','ownerEmail']) && isAccessOwnerEmail(identity.ownerEmail)
+    if (!(pinned || byEmail) || !text(identity.issuer) || !text(identity.audience) ||
         !identity.issuer.startsWith('https://') || new URL(identity.issuer).origin !== identity.issuer) throw new Error()
     let latest = -1, digest
     // Serialize checks so an older open inode cannot be checked after a newer snapshot.
