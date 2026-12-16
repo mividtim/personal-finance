@@ -130,6 +130,16 @@ const readRegister = statement => sql(`SELECT json_build_object(
   ) ORDER BY period_end), '[]'::json) FROM read_statement_closes(:'account')
   WHERE period_end BETWEEN DATE '2033-12-31' AND DATE '2034-12-31'));`, {statement})
 
+const readEligibleCloses = () => sql(`
+  SELECT coalesce(json_agg(json_build_object(
+    'date', to_char(period_end, 'YYYY-MM-DD'), 'balance', approved_balance::text
+  ) ORDER BY period_end DESC), '[]'::json)
+  FROM (
+    SELECT period_end, approved_balance FROM read_statement_closes(:'account')
+    WHERE NOT needs_review AND period_end < DATE '9999-12-31'
+    ORDER BY period_end DESC LIMIT 24
+  ) AS eligible;`)
+
 const readRange = (statement, end) => sql(`
   WITH bounds AS (SELECT $1::text AS account, $2::date AS opening, $3::date AS ending),
   selected_close AS (
@@ -218,7 +228,15 @@ const server = createServer(async (req, res) => {
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
         if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
       }
+      if ((candidate || owner) && assetPath === '/') {
+        content = content.replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
+      }
       return send(200, content, mime + '; charset=utf-8')
+    }
+    if (req.url === '/saved-statement-closes') {
+      if (candidate || owner) return send(404, {error:'Not found.'})
+      if (req.method !== 'GET') return send(405, {error:'Method not allowed.'})
+      return send(200, JSON.parse(await readEligibleCloses()))
     }
     if ((req.url === '/register-state' || req.url.startsWith('/register-state?')) && req.method === 'GET') {
       const params = new URL(req.url, origin()).searchParams

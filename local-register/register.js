@@ -13,6 +13,35 @@ const openingStatus = document.querySelector('#opening-status')
 const checkDetails = document.querySelector('#check-details')
 const checkList = document.querySelector('#check-list')
 const rangeForm = document.querySelector('#forecast-range')
+const savedCloseChoice = document.querySelector('#saved-close-picker select')
+const savedCloseStatus = document.querySelector('#saved-close-picker [role="status"]')
+if (savedCloseChoice) {
+  savedCloseChoice.onchange = () => {
+    if (savedCloseChoice.value) rangeForm.elements.close.value = savedCloseChoice.value
+  }
+  rangeForm.elements.close.addEventListener('input', () => syncSavedClose())
+}
+function syncSavedClose() {
+  const date = rangeForm.elements.close.value
+  savedCloseChoice.value = Array.from(savedCloseChoice.options).some(option => option.value === date) ? date : ''
+}
+async function refreshSavedCloses() {
+  if (!savedCloseChoice) return
+  savedCloseChoice.replaceChildren(new Option('Choose a saved close', ''))
+  try {
+    const response = await fetch('/saved-statement-closes')
+    if (!response.ok) throw new Error()
+    const closes = await response.json()
+    for (const {date, balance} of closes) {
+      savedCloseChoice.add(new Option(date + ' · ' + formatExactUsdCents(BigInt(balance)), date))
+    }
+    syncSavedClose()
+    savedCloseStatus.textContent = closes.length ? '' : 'No usable approved statement closes.'
+  } catch {
+    savedCloseChoice.replaceChildren(new Option('Choose a saved close', ''))
+    savedCloseStatus.textContent = 'Saved statement closes are unavailable.'
+  }
+}
 let params = new URL(location.href).searchParams
 let selected = params.get('statement') ?? ''
 const hasRange = () => params.has('end')
@@ -22,7 +51,10 @@ if (rangeForm && hasRange()) {
 }
 const lockOpening = locked => {
   openingChoice.disabled = applyOpening.disabled = locked
-  if (rangeForm) for (const control of rangeForm.elements) control.disabled = locked
+  if (rangeForm) for (const control of rangeForm.elements) {
+    if (control !== savedCloseChoice) control.disabled = locked
+  }
+  if (savedCloseChoice) savedCloseChoice.disabled = locked || savedCloseChoice.options.length < 2
 }
 function clearForecast(message) {
   openingStatus.textContent = message
@@ -200,6 +232,7 @@ async function refresh() {
     document.querySelector('#default-horizon').textContent = hasRange() ? 'Custom forecast range · Reserve $500.00' : '2034 forecast · Reserve $500.00'
     save.disabled = false
   } finally {
+    await refreshSavedCloses()
     lockOpening(false)
   }
 }

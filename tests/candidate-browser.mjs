@@ -187,6 +187,7 @@ try {
   assert.equal(await write({},'POST'),405)
   assert.equal(await write({},'POST','/statement-rehearsal/commit'),404)
   assert.equal(await write({},'GET','/statement-rehearsal.js'),404)
+  assert.equal(await write({},'GET','/saved-statement-closes'),404)
   assert.equal(await write({},'PUT','/scheduled',{...body,id:'outside-horizon'}),404)
   assert.equal(current(),'-125')
   browser = await chromium.launch({args:['--no-proxy-server',
@@ -228,6 +229,7 @@ try {
   assert.equal(await reopened.getByText('Outside horizon',{exact:true}).count(),0)
   assert.equal(await reopened.getByText('Other account only',{exact:true}).count(),0)
   assert.equal(await reopened.locator('#statement-rehearsal').count(),0)
+  assert.equal(await reopened.locator('#saved-close-picker').count(),0)
   await reopened.close()
   await stop()
 

@@ -199,6 +199,62 @@ try {
   await fresh.locator('#opening-status').filter({hasText:'Fictional sample opening'}).waitFor()
   console.log(JSON.stringify({opening, projection, excludedThroughClose:2,
     persistedAfterRestart:true, rejectedOtherAccountAndMissing:true, invalidatedByPostingEdit:true}))
+
+  // Synthetic, beyond the default horizon, to exercise the real custom range.
+  psql(`
+    INSERT INTO checkpoints (account, through_day, balance) VALUES
+      ('fictional-checking','2035-01-31',-9007199254741001),
+      ('fictional-other','2035-01-31',900);
+    SELECT approve_statement_close('fictional-checking','2035-02-01','2035-02-28','fixture','picker-older',-9007199254741001);
+    SELECT approve_statement_close('fictional-checking','2035-03-01','2035-03-31','fixture','picker-newer',-9007199254741001);
+    SELECT approve_statement_close('fictional-other','2035-02-01','2035-03-30','fixture','picker-other',900);
+  `)
+  const pickerPage = await browser.newPage()
+  await pickerPage.goto(server.url)
+  const picker = pickerPage.getByLabel('Saved statement close')
+  const pickerStatus = pickerPage.locator('#opening-status')
+  const pickerForecast = pickerPage.locator('#forecast')
+  const pickerEnd = pickerPage.getByLabel('Forecast end date')
+  const pickerApply = () => pickerPage.getByRole('button', {name:'Apply date range'}).click()
+  const olderPickerDate = '2035-02-28'
+  await picker.locator('option[value="2035-02-28"]').waitFor({state:'attached'})
+  assert.deepEqual(await picker.locator('option').allTextContents(), [
+    'Choose a saved close', '2035-03-31 · -$90,071,992,547,410.01', '2035-02-28 · -$90,071,992,547,410.01',
+  ])
+  const previous = await pickerForecast.textContent()
+  await pickerEnd.fill('2035-03-02')
+  await picker.selectOption(olderPickerDate)
+  assert.equal(await pickerPage.getByLabel('Statement close date').inputValue(), olderPickerDate)
+  assert.equal(await pickerEnd.inputValue(), '2035-03-02')
+  assert.equal(await pickerForecast.textContent(), previous)
+  await pickerApply()
+  const pickerOpening = 'Verified statement close 2035-02-28 · Opening -$90,071,992,547,410.01 · Forecast starts 2035-03-01 · Ends 2035-03-02'
+  await pickerStatus.filter({hasText:pickerOpening}).waitFor()
+  assert.equal(await pickerForecast.textContent(), 'Ending -$90,071,992,547,410.01 · Low -$90,071,992,547,410.01 · Overdraft')
+  await pickerPage.reload()
+  await pickerStatus.filter({hasText:pickerOpening}).waitFor()
+  await picker.locator('option[value="2035-02-28"]').waitFor({state:'attached'})
+  assert.equal(await picker.inputValue(), olderPickerDate)
+  assert.equal(await pickerEnd.inputValue(), '2035-03-02')
+  await picker.selectOption('2035-03-31')
+  await pickerApply()
+  await pickerStatus.filter({hasText:'No forecast shown.'}).waitFor()
+  assert.equal(await pickerForecast.textContent(), '')
+  await picker.selectOption(olderPickerDate)
+  psql("UPDATE checkpoints SET needs_review=true WHERE account='fictional-checking' AND through_day IN ('2035-02-28','2035-03-31')")
+  await pickerApply()
+  await pickerStatus.filter({hasText:'Statement close needs review'}).waitFor()
+  assert.equal(await pickerForecast.textContent(), '')
+  await pickerPage.getByText('No usable approved statement closes.').waitFor()
+  assert.equal(await picker.isDisabled(), true)
+  await pickerPage.route('**/saved-statement-closes', route => route.fulfill({status:503}))
+  await pickerPage.goto(server.url)
+  await pickerPage.getByText('Saved statement closes are unavailable.').waitFor()
+  assert.equal(await pickerForecast.textContent(), previous)
+  console.log(JSON.stringify({revision, chromium:browser.version(), savedClosePicker:{
+    eligibleCount:2, newestFirst:true, invalidatedAndOtherAccountExcluded:true, exactSignedCents:true,
+    explicitApply:true, olderCloseSelected:true, reloadPreservedRange:true,
+    staleAndTooLateCleared:true, emptyAndUnavailable:true, originalDefaultUnchanged:true}}))
   psql(`
     INSERT INTO checkpoints (account, through_day, balance)
       VALUES ('fictional-checking','2034-05-31',105000);
