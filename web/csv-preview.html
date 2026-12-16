@@ -21,7 +21,7 @@
     <a id="download" download="fictional-register.csv" hidden>Download fictional CSV</a>
     <p><button type="button" id="walkthrough-sample" aria-describedby="walkthrough-checkpoint" disabled>Preview single-account walkthrough sample</button></p>
     <p><button type="button" id="cashbook-sample" aria-describedby="walkthrough-checkpoint" disabled>Preview cashbook walkthrough sample</button></p>
-    <p id="walkthrough-checkpoint">Both Cedar Checking walkthrough samples use the same fictional transactions. For either layout, select Cedar Checking in Reconciliation and enter these independent synthetic checkpoint values: opening balance <strong>2375.00</strong> and expected closing balance <strong>2550.00</strong>.</p>
+    <p id="walkthrough-checkpoint">Both Cedar Checking walkthrough samples use the same fictional transactions. For either layout, select Cedar Checking in Reconciliation and use the preset statement dates, February 27 through March 1, 2034. Enter these independent synthetic checkpoint values: opening balance <strong>2375.00</strong> and expected closing balance <strong>2550.00</strong>.</p>
     <p><label for="file">Choose a fictional CSV file</label>
       <input id="file" type="file" accept=".csv,.txt,text/csv,text/plain" disabled></p>
     <noscript><p>Enable JavaScript to preview or download the fictional sample.</p></noscript>
@@ -49,17 +49,22 @@
     </div>
     <section aria-labelledby="reconciliation-heading">
       <h2 id="reconciliation-heading">Reconciliation</h2>
-      <p>Choose one account and enter independent synthetic balances for the period covered by its CSV rows. Use exactly two decimal places.</p>
+      <p>Choose one account and enter inclusive statement start and end dates and independent synthetic balances for that period. Changing the account or dates clears the balances. Use exactly two decimal places.</p>
       <fieldset id="checkpoint" disabled>
         <legend>Synthetic checkpoint</legend>
         <p><label for="account">CSV account</label>
           <select id="account"></select></p>
+        <p><label for="statement-start">Statement start</label>
+          <input id="statement-start" type="date" min="0001-01-01" max="9999-12-31" autocomplete="off"></p>
+        <p><label for="statement-end">Statement end</label>
+          <input id="statement-end" type="date" min="0001-01-01" max="9999-12-31" autocomplete="off"></p>
         <p><label for="opening">Opening balance</label>
           <input id="opening" type="text" inputmode="decimal" maxlength="512" autocomplete="off"></p>
         <p><label for="expected">Expected closing balance</label>
           <input id="expected" type="text" inputmode="decimal" maxlength="512" autocomplete="off"></p>
       </fieldset>
       <p id="reconciliation-result" role="status" aria-label="Reconciliation result">Preview a CSV with valid rows to reconcile.</p>
+      <p id="statement-evidence" hidden></p>
       <dl id="reconciliation-report" hidden>
         <dt>Calculated closing (cents)</dt><dd id="calculated"></dd>
         <dt>Discrepancy (calculated minus expected, cents)</dt><dd id="discrepancy"></dd>
@@ -67,7 +72,7 @@
     </section>
     <section aria-labelledby="csv-forecast-heading">
       <h2 id="csv-forecast-heading">Isolated fictional forecast</h2>
-      <p>Reconcile a single-account fictional CSV to use its closing balance. Choose a bundled fictional plan to project the next 14 days. Posted CSV rows are historical and only contribute to the reconciled opening.</p>
+      <p>Reconcile a single-account fictional CSV to use its closing balance. Choose a bundled fictional plan to project the 14 days after the statement end. Posted CSV rows are historical and only contribute to the reconciled opening.</p>
       <p id="csv-forecast-status" role="status"></p>
       <p><label for="csv-forecast-plan">Bundled fictional plan</label>
         <select id="csv-forecast-plan" autocomplete="off" disabled></select></p>

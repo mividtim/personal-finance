@@ -48,6 +48,9 @@
   const tableRegion = document.querySelector('.table-scroll')
   const checkpoint = document.querySelector('#checkpoint')
   const account = document.querySelector('#account')
+  const start = document.querySelector('#statement-start')
+  const end = document.querySelector('#statement-end')
+  const evidence = document.querySelector('#statement-evidence')
   const opening = document.querySelector('#opening')
   const expected = document.querySelector('#expected')
   const reconciliationResult = document.querySelector('#reconciliation-result')
@@ -88,7 +91,11 @@
 
   function renderForecastControls() {
     resetForecast()
-    const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
+    const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value, start.value, end.value)
+    evidence.hidden = outcome.included === undefined
+    evidence.textContent = evidence.hidden ? '' : outcome.account + ' · ' +
+      outcome.start + ' through ' + outcome.end + ' (inclusive) · ' +
+      outcome.included + ' included, ' + outcome.excluded + ' excluded (outside account or period).'
     report.hidden = Boolean(outcome.message)
     reconciliationResult.textContent = outcome.message ||
       (outcome.discrepancy === 0n ? 'Balances match.' : 'Balances differ.')
@@ -104,7 +111,7 @@
   planChoice.addEventListener('change', renderForecastControls)
 
   runForecast.addEventListener('click', () => {
-    const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
+    const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value, start.value, end.value)
     const candidate = csvForecastOpening(parsed.rows ?? [], account.value, outcome)
     const forecast = candidate.error ? candidate : csvForecast(candidate, planChoice.value)
     resetForecast()
@@ -149,15 +156,18 @@
     runForecast.focus()
   })
 
-  account.addEventListener('change', () => {
+  function clearCheckpointBalances() {
     opening.value = ''
     expected.value = ''
     renderReconciliation()
-  })
+  }
+  account.addEventListener('change', clearCheckpointBalances)
+  start.addEventListener('input', clearCheckpointBalances)
+  end.addEventListener('input', clearCheckpointBalances)
   opening.addEventListener('input', renderReconciliation)
   expected.addEventListener('input', renderReconciliation)
 
-  function render({ message, layout, rows = [], errors = [] }) {
+  function render({ message, layout, rows = [], errors = [] }, [startDate, endDate] = ['', '']) {
     layoutLabel.textContent = layout ? layout + ' layout recognized.' : ''
     layoutLabel.hidden = !layout
     result.textContent = message
@@ -187,20 +197,21 @@
     if (!checkpoint.disabled) {
       for (const name of new Set(rows.map(row => row[2]))) account.add(new Option(name, name))
     }
-    opening.value = ''
-    expected.value = ''
-    renderReconciliation()
+    start.value = startDate
+    end.value = endDate
+    clearCheckpointBalances()
   }
 
-  function showSample(text) {
+  function showSample(text, period) {
     selection += 1
-    render(previewCsv(text))
+    render(previewCsv(text), period)
   }
 
-  sampleButton.addEventListener('click', () => showSample(sample))
-  walkthroughButton.addEventListener('click', () => showSample(walkthroughSample))
+  sampleButton.addEventListener('click', () => showSample(sample, ['2034-01-03', '2034-01-05']))
+  const walkthroughPeriod = ['2034-02-27', '2034-03-01']
+  walkthroughButton.addEventListener('click', () => showSample(walkthroughSample, walkthroughPeriod))
 
-  cashbookButton.addEventListener('click', () => showSample(cashbookSample))
+  cashbookButton.addEventListener('click', () => showSample(cashbookSample, walkthroughPeriod))
 
   input.addEventListener('change', async () => {
     const file = input.files[0]

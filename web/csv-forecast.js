@@ -27,7 +27,7 @@ function csvDateFrom(day, offset) {
   return new Date(Date.parse(day) + offset * 86_400_000).toISOString().split('T')[0]
 }
 
-// The last imported date is an end-of-day checkpoint. Every projection follows it.
+// The selected statement end is an end-of-day checkpoint. Every projection follows it.
 function csvForecastOpening(rows, account, reconciliation) {
   if (reconciliation.discrepancy !== 0n) {
     return { error: 'Forecast requires a matching reconciliation.' }
@@ -40,7 +40,7 @@ function csvForecastOpening(rows, account, reconciliation) {
   if (!Number.isSafeInteger(cents)) {
     return { error: 'Forecast opening exceeds the exact cents range.' }
   }
-  const day = rows.reduce((latest, row) => row[1] > latest ? row[1] : latest, '')
+  const day = reconciliation.end
   const through = csvDateFrom(day, csvForecastDays)
   if (through.length !== 10) {
     return { error: 'Forecast horizon exceeds the supported calendar range.' }
