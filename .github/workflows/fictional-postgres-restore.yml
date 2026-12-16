@@ -1,0 +1,44 @@
+name: Fictional PostgreSQL restore rehearsal
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  fictional-postgres-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      restore-source:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: rehearsal_source
+          POSTGRES_PASSWORD: disposable-ci-only
+          REHEARSAL_ROLE: source
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rehearsal_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      restore-target:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: rehearsal_target
+          POSTGRES_PASSWORD: disposable-ci-only
+          REHEARSAL_ROLE: target
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rehearsal_target"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Restore private fictional archive and verify parity
+        env:
+          REHEARSAL_SOURCE: ${{ job.services.restore-source.id }}
+          REHEARSAL_TARGET: ${{ job.services.restore-target.id }}
+        run: node tests/postgres-restore-rehearsal.mjs
