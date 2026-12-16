@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { chromium } from 'playwright'
+
+const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
+const db = query => execFileSync('psql', ['-XAtw','-v','ON_ERROR_STOP=1','-h','127.0.0.1',
+  '-p', dbPort, '-U','postgres','-d','easywind_synthetic','-c',query],
+  {encoding:'utf8', env:{PATH:process.env.PATH, PGPASSWORD:'disposable-ci-only'}}).trim()
+const snapshot = () => db(`SELECT (SELECT count(*) FROM csv_period_batches),
+  (SELECT count(*) FROM workbook_entries WHERE workbook LIKE '["csv-period-v1"%'),
+  (SELECT count(*) FROM statement_close_provenance WHERE source='csv-period-v1'),
+  (SELECT balance FROM checkpoints WHERE account='fictional-checking' AND through_day='2034-03-01'),
+  (SELECT needs_review FROM checkpoints WHERE account='fictional-checking' AND through_day='2034-03-01');`)
+const start = async enabled => {
+  const app = spawn(process.execPath, ['local-register/server.mjs'], {
+    env:{PATH:process.env.PATH, SCHEDULE_DB_PORT:dbPort, SCHEDULE_APP_PORT:'0',
+      SCHEDULE_STATEMENT_REHEARSAL:enabled ? '1' : '0'}, stdio:['ignore','pipe','inherit']})
+  try {
+    const [line] = await once(app.stdout,'data',{signal:AbortSignal.timeout(5000)})
+    return {app,url:String(line).trim()}
+  } catch (error) { app.kill(); throw error }
+}
+const stop = async app => {
+  const exited = once(app,'exit',{signal:AbortSignal.timeout(5000)})
+  app.kill()
+  await exited
+}
+const verified = 'Verified statement close 2034-03-01 · Opening $2,550.00 · Forecast starts 2034-03-02'
+const original = 'Ending $2,550.00 · Low $2,550.00 · On target'
+const wait = (page, selector, hasText) => page.locator(selector).filter({hasText}).waitFor()
+const postStatus = (page, closing) => page.evaluate(async closing => (await fetch('/statement-rehearsal/commit',{
+  method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({opening:'2375.00',closing})
+})).status, closing)
+db("INSERT INTO checkpoints (account,through_day,balance) VALUES ('fictional-checking','2034-02-26',237500);")
+const browser = await chromium.launch()
+let server
+try {
+  server = await start(false)
+  const page = await browser.newPage()
+  await page.goto(server.url)
+  assert.equal(await page.locator('#statement-rehearsal').isVisible(), false)
+  assert.equal(await postStatus(page,'2550.00'),404)
+  await stop(server.app)
+  server = await start(true)
+  await page.goto(server.url)
+  await wait(page,'#rehearsal-period','2034-02-27 through 2034-03-01')
+  const preview = page.getByRole('button',{name:'Preview statement without saving'})
+  const commit = page.getByRole('button',{name:'Commit fictional statement'})
+  const closing = page.getByLabel('Statement closing ($)')
+  assert.equal(await page.locator('#rehearsal-rows li').count(),3)
+  assert.equal(await commit.isDisabled(),true)
+  await preview.click()
+  await wait(page,'#rehearsal-result','Discrepancy: 0¢. Ready to commit. Nothing saved.')
+  assert.equal(snapshot(),'0|0|0||')
+  await closing.fill('2550.01')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Discrepancy: -1¢. Statement does not reconcile. Nothing saved.')
+  assert.equal(await commit.isDisabled(),true)
+  assert.equal(await postStatus(page,'2550.01'),422)
+  assert.equal(snapshot(),'0|0|0||')
+  await closing.fill('2550.00')
+  await preview.click()
+  await commit.click()
+  await wait(page,'#rehearsal-result','Fictional statement committed.')
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  await commit.click()
+  await wait(page,'#rehearsal-result','Already committed. No duplicate rows.')
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  await page.getByRole('link',{name:'Open saved statement forecast'}).click()
+  await wait(page,'#opening-status',verified)
+  await wait(page,'#forecast',original)
+  await closing.fill('2550.01')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Discrepancy: -1¢. Statement does not reconcile.')
+  assert.equal(await postStatus(page,'2550.01'),422)
+  const conflicting = await page.evaluate(async () => (await fetch('/statement-rehearsal/commit',{
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({opening:'2375.01',closing:'2550.01'})
+  })).status)
+  assert.equal(conflicting,503)
+  assert.equal(await page.locator('#forecast').textContent(),original)
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  const restartPath = new URL(page.url()).pathname + new URL(page.url()).search
+  const pid = server.app.pid
+  await stop(server.app)
+  server = await start(true)
+  assert.notEqual(server.app.pid,pid)
+  const fresh = await browser.newPage()
+  await fresh.goto(server.url + restartPath)
+  await wait(fresh,'#opening-status',verified)
+  await wait(fresh,'#forecast',original)
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  const container = process.env.REHEARSAL_POSTGRES_CONTAINER
+  if (process.env.GITHUB_ACTIONS === 'true') assert.ok(container, 'Hosted database log check requires its service container')
+  if (container) {
+    assert.match(container, /^[0-9a-f]{12,64}$/)
+    // PostgreSQL container logs arrive on either stream. Never print them on failure.
+    const capture = spawnSync('docker', ['logs',container], {encoding:'utf8'})
+    assert.equal(capture.status,0,'Could not inspect disposable PostgreSQL logs')
+    const logs = capture.stdout + capture.stderr
+    assert.ok(logs.includes('database system is ready to accept connections'), 'Database log capture lacked startup evidence')
+    const noFixtureContents = !['Demo reimbursement','Demo groceries','Demo transit pass',
+      'cedar-walkthrough-v1','237501','255001'].some(marker => logs.includes(marker))
+    assert.ok(noFixtureContents, 'Disposable PostgreSQL logs contained a transaction or balance canary')
+    console.log('PASS: database logs captured; no transaction or balance canaries after confirmed refusal and conflict.')
+  }
+  console.log(JSON.stringify({
+    revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
+    chromium:browser.version(), postgres:db('SHOW server_version'), previewWrote:false,
+    acceptedCents:'255000', ledgerRows:3, batches:1, approvedCloses:1, replayAddedRows:0,
+    mismatchRefused:true, databaseConflictRefused:true, savedForecastPreserved:true, freshAppAndBrowser:true
+  }))
+} finally {
+  await browser.close()
+  if (server?.app.exitCode === null && server.app.signalCode === null) await stop(server.app)
+}

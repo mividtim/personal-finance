@@ -53,3 +53,27 @@ An unmatched check posting or an estimated clearing date on or before the
 close without a match withholds projected balances but leaves the verified
 opening visible. An unavailable or reviewed close never falls back to the
 sample. The sample remains an unverified scheduled-entry demonstration.
+
+### Optional fictional statement-import rehearsal
+
+Use a fresh, disposable full-role fixture database. Include
+`-f db/006-csv-period.sql` before the fixture SQL in the setup command above,
+then install only the fictional prior-day checkpoint:
+
+```sh
+PGPASSWORD=disposable-ci-only psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+  -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
+  -c "INSERT INTO checkpoints (account,through_day,balance) VALUES ('fictional-checking','2034-02-26',237500)"
+SCHEDULE_STATEMENT_REHEARSAL=1 node local-register/server.mjs
+```
+
+The panel previews the bundled Cedar walkthrough without writing. Confirm
+the independently supplied statement balances, then commit explicitly and
+open the saved statement forecast. You can retry the same batch without
+duplicating postings. This panel is off by default and not offered in the
+restricted PG18 rehearsal. There is no file picker or import of user data.
+
+The disposable full-role import session suppresses SQL and error-value logging
+for the commit connection only. This setting never applies to the regular
+register or the restricted restore. Hosted tests inspect database logs without
+printing them and fail if a fixture transaction or balance canary appears.

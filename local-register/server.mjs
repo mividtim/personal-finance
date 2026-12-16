@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
+import { rehearsal } from './statement-rehearsal.mjs'
 
 const exec = promisify(execFile)
 const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
@@ -12,18 +13,27 @@ const account = 'fictional-checking'
 const origin = () => 'http://127.0.0.1:' + server.address().port
 const assets = new Map([
   ['/', ['register.html', 'text/html']],
+  ['/statement-rehearsal.js', ['statement-rehearsal.js', 'text/javascript']],
   ['/register.js', ['register.js', 'text/javascript']],
   ['/exact-usd.js', ['../web/exact-usd.js', 'text/javascript']],
 ])
 
 // Fixed local, synthetic database. psql quotes all values as SQL literals;
 // -f - enables variable interpolation, unlike a SQL command passed via -c.
-async function sql(query, params = {}) {
+// Only the opt-in, disposable import connection uses these session settings.
+const rehearsalLogOptions = [
+  'log_statement=none', 'log_duration=off', 'log_min_duration_statement=-1',
+  'log_min_duration_sample=-1', 'log_transaction_sample_rate=0',
+  'log_min_error_statement=panic', 'log_min_messages=panic',
+  'log_parameter_max_length=0', 'log_parameter_max_length_on_error=0'
+].map(option => '-c ' + option).join(' ')
+async function sql(query, params = {}, privateRehearsal = false) {
   const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1',
     '-p', dbPort, '-U', 'postgres', '-d', 'easywind_synthetic', '-f', '-']
   for (const [key, value] of Object.entries({account, ...params})) args.push('-v', key + '=' + value)
   const result = exec('psql', args, {
-    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: 'disposable-ci-only'}
+    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: 'disposable-ci-only',
+      ...(privateRehearsal ? {PGOPTIONS:rehearsalLogOptions} : {})}
   })
   result.child.stdin.on('error', () => {})
   result.child.stdin.end(query)
@@ -94,6 +104,9 @@ const server = createServer(async (req, res) => {
       const requested = new URL(req.url, origin()).searchParams.get('statement') ?? ''
       const statement = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : ''
       return send(200, JSON.parse(await readRegister(statement)))
+    }
+    if (['/statement-rehearsal', '/statement-rehearsal/preview', '/statement-rehearsal/commit'].includes(req.url)) {
+      return await rehearsal(req, send, sql, body, origin(), account)
     }
     if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
     if (req.method === 'GET') return send(200, JSON.parse(await read()))
