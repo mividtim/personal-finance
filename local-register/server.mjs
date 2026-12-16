@@ -448,10 +448,12 @@ const server = createServer(async (req, res) => {
 
       // Serialize fixture-route changes to this series before reading state.
       // The second statement gets a fresh READ COMMITTED snapshot after waiting.
-      const result = (await sql(`BEGIN ISOLATION LEVEL READ COMMITTED;
-        SELECT 1 FROM public.monthly_checking_debits
-        WHERE account = :'account' AND series_id = :'series' FOR UPDATE;
-        SELECT CASE WHEN EXISTS (
+      const result = (await sql(String.raw`BEGIN ISOLATION LEVEL READ COMMITTED;
+        SELECT EXISTS (
+          SELECT FROM public.monthly_checking_debits
+          WHERE account = :'account' AND series_id = :'series' FOR UPDATE
+        ) AS locked_series \gset
+        SELECT CASE WHEN :'locked_series'::boolean AND EXISTS (
           SELECT FROM public.read_statement_closes(:'account')
           WHERE period_end = :'statement'::date AND NOT needs_review
         ) AND (SELECT count(*) FROM (
