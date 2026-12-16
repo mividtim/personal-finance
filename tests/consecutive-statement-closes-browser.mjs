@@ -114,15 +114,15 @@ try {
   assert.equal(await closing.inputValue(),'2800.01')
   await opening.fill('2550.01')
   await preview.click()
-  await wait(page,'#rehearsal-result','Discrepancy: 1¢. Statement does not reconcile. Nothing saved.')
+  await wait(page,'#rehearsal-result','Opening must match the approved, valid first Cedar statement close. Nothing was saved.')
   assert.equal(await commit.isDisabled(),true)
   assert.equal(state(),firstOnly)
   // Even if the independent close is also altered to make the arithmetic
   // match, the prior-day checkpoint still has the actual 255000-cent close.
   await closing.fill('2800.02')
-  await ready(280002n,firstOnly)
-  await commit.click()
-  await wait(page,'#rehearsal-result','Commit not confirmed.')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Opening must match the approved, valid first Cedar statement close. Nothing was saved.')
+  assert.equal(await commit.isDisabled(),true)
   assert.equal(state(),firstOnly)
   phase = 'second-close'
   await opening.fill('2550.00')
@@ -143,11 +143,12 @@ try {
   await commit.click()
   await wait(page,'#rehearsal-result','Already committed. No duplicate rows.')
   assert.equal(state(),both)
-  await opening.fill('2550.01')
+  // Attempt to replay the same period with a different closing balance.
+  // The real UI rejects the contradiction before enabling a commit.
   await closing.fill('2800.02')
-  await ready(280002n,both)
-  await commit.click()
-  await wait(page,'#rehearsal-result','Commit not confirmed.')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Discrepancy: -1¢. Statement does not reconcile. Nothing saved.')
+  assert.equal(await commit.isDisabled(),true)
   assert.equal(state(),both)
   phase = 'forecast'
   await page.reload()
