@@ -1,0 +1,27 @@
+name: Synthetic Access owner verifier
+on:
+  push:
+    branches: [tim/per-73-verify-owner-only-signed-gateway-identities]
+  pull_request:
+    paths:
+      - src/auth/access-owner.mjs
+      - tests/access-owner.test.mjs
+      - .github/workflows/access-owner.yml
+permissions:
+  contents: read
+jobs:
+  synthetic-access-owner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run synthetic offline owner checks at the exact head
+        run: |
+          git rev-parse HEAD
+          node --test tests/access-owner.test.mjs
