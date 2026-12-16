@@ -43,8 +43,52 @@ jobs:
         env:
           SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
         run: node tests/gateway-owner-browser.mjs
-      - name: Rehearse candidate HTTPS read, edit and retry-safe create as a dedicated role
-        env:
-          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
-          CANDIDATE_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: node tests/candidate-browser.mjs
+  candidate-log-rehearsal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Rehearse candidate HTTPS against private disposable PostgreSQL logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actions-managed service cleanup publishes Docker logs. Keep this
+          # isolated candidate's logs available only to the in-process scanner.
+          container=easywind-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          if ! docker run --rm -d --name "$container" -p 127.0.0.1::5432 \
+            -e POSTGRES_DB=easywind_synthetic -e POSTGRES_PASSWORD=disposable-ci-only \
+            postgres:16.10-bookworm >/dev/null 2>&1; then
+            echo 'Could not start disposable candidate database.'
+            exit 1
+          fi
+          export CANDIDATE_POSTGRES_CONTAINER="$container"
+          export PGPASSWORD=disposable-ci-only
+          mapping="$(docker port "$container" 5432/tcp 2>/dev/null)"
+          [[ "$mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          export SCHEDULE_DB_PORT="${BASH_REMATCH[1]}"
+          for _ in {1..60}; do
+            if pg_isready -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          if ! psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql \
+            -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql \
+            -f local-register/fixtures.sql >/dev/null 2>&1; then
+            echo 'Could not prepare the disposable candidate fixture.'
+            exit 1
+          fi
+          if ! node tests/candidate-browser.mjs >/dev/null 2>&1; then
+            echo 'Candidate HTTPS or private-log assertions failed; raw output withheld.'
+            exit 1
+          fi
+          echo 'Verified candidate HTTPS edit and create, refusal without mutation, logging drift, replay/conflict, and direct-role denials.'
+          echo 'Verified generic PostgreSQL and application diagnostics and absence of payload/auth canaries in captured output.'
