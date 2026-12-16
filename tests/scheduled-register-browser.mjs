@@ -198,6 +198,75 @@ try {
   await fresh.locator('#opening-status').filter({hasText:'Fictional sample opening'}).waitFor()
   console.log(JSON.stringify({opening, projection, excludedThroughClose:2,
     persistedAfterRestart:true, rejectedOtherAccountAndMissing:true, invalidatedByPostingEdit:true}))
+  psql(`
+    INSERT INTO checkpoints (account, through_day, balance)
+      VALUES ('fictional-checking','2034-05-31',105000);
+    SELECT create_scheduled_entry('fictional-checking','june-cleared','2034-06-25',1,'June cleared check',-5000);
+    SELECT create_scheduled_entry('fictional-checking','june-mailed','2034-06-29',1,'June mailed check',-12500);
+    SELECT record_check_intent('fictional-checking','june-cleared','2034-06-27');
+    SELECT record_check_intent('fictional-checking','june-mailed','2034-07-03');
+    INSERT INTO workbook_entries VALUES
+      ('check-cutoff-browser','checks',2,'fictional-checking','2034-06-26','June posted check',-5000);
+    SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',2);
+    SELECT confirm_check_match('fictional-checking','check-cutoff-browser','checks',2,'june-cleared');
+    SELECT approve_statement_close('fictional-checking','2034-06-01','2034-06-30','fixture','browser-june',100000);
+  `)
+  const june = '/?statement=2034-06-30'
+  const juneOpening = 'Verified statement close 2034-06-30 · Opening $1,000.00 · Forecast starts 2034-07-01'
+  const checkForecast = 'Ending $875.00 · Low $875.00 · On target'
+  await fresh.goto(server.url + june)
+  await fresh.locator('#opening-status').filter({hasText:juneOpening}).waitFor()
+  const details = pg => pg.locator('#check-list li')
+  const balances = pg => pg.locator('#entries tr td:nth-child(5)')
+  assert.deepEqual(await details(fresh).allTextContents(), [
+    'June cleared check · Matched and posted in statement close · Estimated clearing 2034-06-27 · Posted 2034-06-26',
+    'June mailed check · Outstanding · Estimated clearing 2034-07-03',
+  ])
+  assert.equal(await fresh.locator('#forecast').textContent(), checkForecast)
+  assert.equal((await balances(fresh).allTextContents()).filter(v => v !== '—').join(','), '$875.00')
+  assert.equal(await fresh.locator('#entries tr').filter({hasText:'June mailed check'}).locator('td').first().textContent(), '2034-07-03')
+  psql(`
+    INSERT INTO workbook_entries VALUES
+      ('check-cutoff-browser','checks',3,'fictional-checking','2034-07-02','Posted July check',-12500);
+    SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',3);
+  `)
+  await fresh.getByRole('button', {name:'Apply opening'}).click()
+  await details(fresh).filter({hasText:'Needs review: unmatched check posting · Posted 2034-07-02'}).waitFor()
+  assert.match(await fresh.locator('#forecast').textContent(), /^Projection withheld/)
+  assert.ok((await balances(fresh).allTextContents()).every(v => v === '—'))
+  assert.equal(psql("SELECT confirm_check_match('fictional-checking','check-cutoff-browser','checks',3,'june-mailed')"), 'accepted')
+  assert.equal(psql("SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',3)"), 'replayed')
+  assert.equal(psql("SELECT confirm_check_match('fictional-checking','check-cutoff-browser','checks',3,'june-mailed')"), 'replayed')
+  await fresh.getByRole('button', {name:'Apply opening'}).click()
+  await details(fresh).filter({hasText:'June mailed check · Matched and posted · Estimated clearing 2034-07-03 · Posted 2034-07-02'}).waitFor()
+  assert.equal(await fresh.locator('#forecast').textContent(), checkForecast)
+  const julyRow = pg => pg.locator('#entries tr').filter({hasText:'June mailed check'})
+  assert.equal(await julyRow(fresh).count(), 1)
+  assert.equal(await julyRow(fresh).locator('td').first().textContent(), '2034-07-02')
+  assert.equal((await balances(fresh).allTextContents()).filter(v => v !== '—').join(','), '$875.00')
+  const checkPid = server.app.pid
+  await stop(server.app)
+  server = await start()
+  assert.notEqual(server.app.pid, checkPid)
+  const afterCheckRestart = await browser.newPage()
+  await afterCheckRestart.goto(server.url + june)
+  await afterCheckRestart.locator('#opening-status').filter({hasText:juneOpening}).waitFor()
+  assert.equal(await afterCheckRestart.locator('#forecast').textContent(), checkForecast)
+  assert.deepEqual(await details(afterCheckRestart).allTextContents(), await details(fresh).allTextContents())
+
+  psql(`
+    SELECT create_scheduled_entry('fictional-checking','july-expired','2034-07-02',1,'July unresolved check',-2500);
+    SELECT record_check_intent('fictional-checking','july-expired','2034-07-03');
+    SELECT approve_statement_close('fictional-checking','2034-07-01','2034-07-04','fixture','browser-july',87500);
+  `)
+  await afterCheckRestart.goto(server.url + '/?statement=2034-07-04')
+  await details(afterCheckRestart).filter({hasText:'July unresolved check · Needs review: clearing assumption on or before close'}).waitFor()
+  assert.match(await afterCheckRestart.locator('#opening-status').textContent(), /Opening \$875\.00/)
+  assert.match(await afterCheckRestart.locator('#forecast').textContent(), /^Projection withheld/)
+  assert.ok((await balances(afterCheckRestart).allTextContents()).every(v => v === '—'))
+  console.log(JSON.stringify({revision:process.env.GITHUB_SHA, juneOpening, outstandingAndMatched:checkForecast,
+    assumedOn:'2034-07-03', postedOn:'2034-07-02', priorPostedDebitExcluded:true,
+    ambiguousPostingWithheld:true, expiredAssumptionWithheld:true, replayAndFreshApp:true}))
   console.log('Chromium + PostgreSQL: create/edit; cents, tied order, and forecast survived a fresh app/browser; DB rejected save retained saved state; other account excluded and unchanged.')
 } finally {
   await browser.close()

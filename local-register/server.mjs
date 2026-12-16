@@ -35,13 +35,23 @@ const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   ORDER BY effective, position, id COLLATE "C"), '[]'::json)
   FROM read_scheduled_entries(:'account')`
 const read = () => sql(entryQuery + ';')
-const readRegister = () => sql(`SELECT json_build_object(
+const readRegister = statement => sql(`SELECT json_build_object(
   'entries', (${entryQuery} WHERE effective <= DATE '2034-12-31'),
+  'checks', (SELECT coalesce(json_agg(json_build_object(
+    'id', check_id, 'assumed', to_char(assumed_on, 'YYYY-MM-DD'),
+    'posted', to_char(posted_on, 'YYYY-MM-DD'), 'source', posting_key,
+    'state', check_state, 'date', to_char(forecast_on, 'YYYY-MM-DD'),
+    'delta', forecast_delta::text
+  ) ORDER BY coalesce(posted_on, assumed_on), check_id COLLATE "C", posting_key COLLATE "C"), '[]'::json)
+  FROM read_statement_closes(:'account') AS c
+  CROSS JOIN LATERAL read_check_cutoff(:'account', c.period_end, DATE '2034-12-31')
+  WHERE to_char(c.period_end, 'YYYY-MM-DD') = :'statement' AND NOT c.needs_review
+    AND c.period_end BETWEEN DATE '2033-12-31' AND DATE '2034-12-31'),
   'closes', (SELECT coalesce(json_agg(json_build_object(
     'date', to_char(period_end, 'YYYY-MM-DD'),
     'balance', CASE WHEN NOT needs_review THEN approved_balance::text END
   ) ORDER BY period_end), '[]'::json) FROM read_statement_closes(:'account')
-  WHERE period_end BETWEEN DATE '2033-12-31' AND DATE '2034-12-31'));`)
+  WHERE period_end BETWEEN DATE '2033-12-31' AND DATE '2034-12-31'));`, {statement})
 
 async function body(req) {
   let raw = ''
@@ -80,8 +90,10 @@ const server = createServer(async (req, res) => {
       const [file, mime] = assets.get(assetPath)
       return send(200, await readFile(new URL(file, import.meta.url)), mime + '; charset=utf-8')
     }
-    if (req.url === '/register-state' && req.method === 'GET') {
-      return send(200, JSON.parse(await readRegister()))
+    if ((req.url === '/register-state' || req.url.startsWith('/register-state?')) && req.method === 'GET') {
+      const requested = new URL(req.url, origin()).searchParams.get('statement') ?? ''
+      const statement = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : ''
+      return send(200, JSON.parse(await readRegister(statement)))
     }
     if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
     if (req.method === 'GET') return send(200, JSON.parse(await read()))

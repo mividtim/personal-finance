@@ -15,7 +15,11 @@
 <p><output id="opening-status" aria-live="polite"></output></p>
 <p id="forecast-scope" hidden></p>
 <p><output id="forecast" aria-live="polite"></output></p>
-<h2>Scheduled entries</h2>
+<section id="check-details" hidden>
+  <h2>Tracked checks for this statement close</h2>
+  <ul id="check-list"></ul>
+</section>
+<h2>Scheduled entries and tracked check effects</h2>
 <form id="entry">
   <p><label>Date <input name="date" type="date" min="2034-01-01" max="2034-12-31" required></label></p>
   <p><label>Description <input name="description" maxlength="60" required></label></p>
