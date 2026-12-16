@@ -66,7 +66,7 @@ export async function rehearsal(req, send, sql, body, origin, account) {
   if (req.method === 'GET' && req.url === '/statement-rehearsal') {
     const choices = await Promise.all(Array.from(fixtures, async ([id, {label, fixture}]) =>
       ({id, label, fixture, rows:await parseFixture(id)})))
-    return send(200, {fixture, rows:choices[0].rows, choices})
+    return send(200, {fixture:choices[0].fixture, rows:choices[0].rows, choices})
   }
   if (req.method !== 'POST') return send(405, {error:'Method not allowed.'})
   if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') {
