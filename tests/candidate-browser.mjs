@@ -125,6 +125,7 @@ try {
     SCHEDULE_CHECK_INTENT_REHEARSAL:'1',
     SCHEDULE_MONTHLY_REHEARSAL:'1',
     SCHEDULE_MONTHLY_CREATE_REHEARSAL:'1',
+    SCHEDULE_MONTHLY_SKIP_REHEARSAL:'1',
     SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
     MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
@@ -235,6 +236,9 @@ try {
   assert.equal(await reopened.locator('#monthly-create').count(),0)
   assert.equal(await write({},'POST','/scheduled/monthly'),404)
   assert.equal(await write({},'POST','/scheduled/monthly/preview'),404)
+  assert.equal(await reopened.locator('[data-monthly-skip-rehearsal]').count(),0)
+  assert.equal(await write({},'PUT','/scheduled/monthly/occurrence'),404)
+  console.log('Signed candidate denied skip/restore route and UI.')
   console.log('Signed candidate denied both monthly bill endpoints and omitted the form even with fixture flags enabled.')
   assert.equal(await reopened.locator('#statement-rehearsal').count(),0)
   assert.equal(await reopened.locator('[data-cancellation-rehearsal]').count(),0)
