@@ -1,0 +1,38 @@
+name: monthly occurrence skip domain
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  monthly-occurrence-skip:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify monthly skip against private disposable PostgreSQL
+        shell: bash
+        run: |
+          export POSTGRES_PASSWORD=disposable-ci-only
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          export MONTHLY_SKIP_CONTAINER
+          MONTHLY_SKIP_CONTAINER=$(docker run --rm -d -p 127.0.0.1::5432 \
+            -e POSTGRES_DB=easywind_synthetic -e POSTGRES_PASSWORD \
+            postgres:16.10-bookworm -c log_statement=none -c log_min_error_statement=panic \
+            -c log_error_verbosity=terse -c log_parameter_max_length_on_error=0)
+          trap 'docker rm -f "$MONTHLY_SKIP_CONTAINER" >/dev/null 2>&1 || true' EXIT
+          export MONTHLY_SKIP_PORT=$(docker port "$MONTHLY_SKIP_CONTAINER" 5432/tcp | cut -d: -f2)
+          for i in {1..30}; do
+            pg_isready -q -h 127.0.0.1 -p "$MONTHLY_SKIP_PORT" -U postgres -d easywind_synthetic && break
+            sleep 1
+          done
+          if ! psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$MONTHLY_SKIP_PORT" -U postgres -d easywind_synthetic \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql \
+            -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/007-scheduled-cancellation.sql \
+            -f db/008-monthly-checking.sql -f tests/saved-monthly-fixture.sql >/dev/null 2>&1; then
+            echo "Disposable synthetic setup failed (raw output withheld)." >&2
+            exit 1
+          fi
+          node tests/monthly-occurrence-skip.mjs
