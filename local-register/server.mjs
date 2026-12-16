@@ -317,6 +317,57 @@ const server = createServer(async (req, res) => {
       if (!['accepted','replayed'].includes(result)) throw new Error()
       return send(200, {expectedClearing:data.expectedClearing, result})
     }
+    if (req.url === '/scheduled/check-match' || req.url.startsWith('/scheduled/check-match?')) {
+      if (!checkIntentRehearsal) return send(404, {error:'Not found.'})
+      if (!['GET','PUT'].includes(req.method)) return send(405, {error:'Method not allowed.'})
+      const params = new URL(req.url, origin()).searchParams
+      let data
+      if (req.method === 'GET') {
+        if ([...params.keys()].join(',') !== 'id') return send(400, {error:'Invalid check identity.'})
+        data = {id:params.get('id')}
+      } else {
+        if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin() ||
+            req.headers['content-type'] !== 'application/json') return send(403, {error:'Use the local register to save.'})
+        if ([...params].length) return send(400, {error:'Invalid match request.'})
+        data = await body(req)
+      }
+      if (!data || typeof data.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(data.id)) {
+        return send(400, {error:'Invalid check identity.'})
+      }
+      const join = `FROM check_intent i JOIN check_observation o
+        ON o.account = i.account AND o.delta = i.delta AND o.posted_on >= i.issued_on
+        WHERE i.account = :'account' AND i.check_id = :'id'
+          AND length(o.workbook) BETWEEN 1 AND 120 AND length(o.sheet) BETWEEN 1 AND 120
+          AND o.workbook !~ '[[:cntrl:]]' AND o.sheet !~ '[[:cntrl:]]' AND o.source_row > 0`
+      if (req.method === 'GET') {
+        const rows = JSON.parse(await sql(`SELECT coalesce(json_agg(c), '[]'::json) FROM (
+          SELECT o.workbook, o.sheet, o.source_row AS row, o.posted_on::text AS date, o.delta::text AS cents
+          ${join} AND o.match_id IS NULL
+          AND NOT EXISTS (SELECT FROM check_observation linked
+            WHERE linked.account=i.account AND linked.match_id=i.check_id)
+          ORDER BY o.posted_on, o.workbook COLLATE "C", o.sheet COLLATE "C", o.source_row LIMIT 21
+        ) c`, {id:data.id}, true))
+        return send(200, {choices:rows.length > 20 ? [] : rows, overflow:rows.length > 20})
+      }
+      const identity = [data.workbook,data.sheet]
+      if (Object.keys(data).sort().join(',') !== 'id,row,sheet,workbook' ||
+          !identity.every(value => typeof value === 'string' && [...value].length >= 1 &&
+            [...value].length <= 120 && !/[\u0000-\u001f\u007f]/.test(value)) ||
+          !Number.isInteger(data.row) || data.row < 1 || data.row > 2147483647) {
+        return send(400, {error:'Invalid posting identity.'})
+      }
+      // The existing domain locks the observation and the unique constraint
+      // prevents a second link for the check. Unexpected races fail closed.
+      const result = (await sql(`SELECT CASE WHEN EXISTS (
+        SELECT ${join} AND o.workbook=:'workbook' AND o.sheet=:'sheet' AND o.source_row=:'row'::integer
+          AND (o.match_id=i.check_id OR (o.match_id IS NULL AND NOT EXISTS (
+            SELECT FROM check_observation linked WHERE linked.account=i.account AND linked.match_id=i.check_id
+          ) AND (SELECT count(*) FROM (SELECT ${join} AND o.match_id IS NULL LIMIT 21) bounded) <= 20))
+        ) THEN confirm_check_match(:'account', :'workbook', :'sheet', :'row'::integer, :'id')
+        ELSE 'unavailable' END`, data, true)).trim()
+      if (!['accepted','replayed'].includes(result)) return send(409, {error:'Match not confirmed. Review the refreshed register.'})
+      return send(200, {result})
+    }
     if (req.url === '/scheduled/cancellation') {
       if (!cancellationRehearsal) return send(404, {error:'Not found.'})
       if (req.method !== 'PUT') return send(405, {error:'Method not allowed.'})

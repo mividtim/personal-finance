@@ -222,3 +222,15 @@ close's forecast when it falls within the horizon; it does not mark the check
 cleared. The unchanged default sample remains a separate fictional forecast.
 The signed-owner rehearsal and candidate do not expose the action.
 If a save is not confirmed, use the refreshed register to check the result.
+
+### Confirm a posted check match (synthetic rehearsal only)
+
+Under the same flag, choose a verified statement close, then select **Review
+posted match** on a tracked check. The list uses existing observed ledger
+postings with the same checking account and signed cents, on or after
+issuance. Choose the workbook, sheet, and row explicitly, even if there is
+only one option. Nothing is selected automatically. More than 20 candidates
+require review outside this rehearsal. The action changes only the link;
+it does not create postings or adjust the statement close. If confirmation
+isn't returned, inspect the refreshed register before retrying. The standalone
+static demo and signed-owner surfaces do not offer this operation.
