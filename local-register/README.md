@@ -211,3 +211,14 @@ this setting on when reopening the same rehearsal database. The saved table keep
 cancelled payments in place for restoration, but excludes their effects from the
 forecast. Tracked checks are not eligible. The signed-owner candidate does not
 expose this route or its controls, even when the rehearsal flag is set.
+
+### Track an outstanding check (synthetic rehearsal only)
+
+With `SCHEDULE_CHECK_INTENT_REHEARSAL=1` in the disposable local register,
+choose an approved opening, then use **Track outstanding check** on an active
+scheduled debit. Enter the estimated clearing date on or after the scheduled
+issuance date. The register moves the debit to that date in the selected
+close's forecast when it falls within the horizon; it does not mark the check
+cleared. The unchanged default sample remains a separate fictional forecast.
+The signed-owner rehearsal and candidate do not expose the action.
+If a save is not confirmed, use the refreshed register to check the result.

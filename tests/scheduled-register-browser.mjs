@@ -532,6 +532,106 @@ try {
         otherSchedulePostingsCheckpointsAndReceiptsUnchanged:true}}))
   }
 
+  if (process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1') {
+    const urlPath = '/?statement=2034-12-30&end=2035-01-02'
+    const checkPage = await browser.newPage()
+    const post = (pg, id, expectedClearing) => pg.evaluate(async ({id,expectedClearing}) => {
+      const response = await fetch('/scheduled/check-intent', {method:'PUT',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({id,expectedClearing})})
+      return [response.status, await response.json()]
+    }, {id,expectedClearing})
+    const history = () => psql(`SELECT md5(jsonb_build_array(
+      (SELECT jsonb_agg(to_jsonb(w) ORDER BY to_jsonb(w)) FROM workbook_entries w),
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY to_jsonb(c)) FROM checkpoints c),
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM scheduled_create_receipts r),
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY to_jsonb(e)) FROM scheduled_entries e),
+      (SELECT jsonb_agg(to_jsonb(o) ORDER BY to_jsonb(o)) FROM check_observation o),
+      (SELECT jsonb_agg(to_jsonb(i) ORDER BY to_jsonb(i)) FROM check_intent i WHERE check_id <> 'winter-bill')
+    )::text)`)
+    const count = () => psql("SELECT count(*) FROM check_intent WHERE check_id='winter-bill'")
+    const action = pg => pg.getByRole('button', {name:'Track outstanding check: December scheduled bill'})
+    const status = pg => pg.locator('#status')
+    await checkPage.goto(server.url + urlPath)
+    await action(checkPage).waitFor()
+    assert.equal(await checkPage.locator('#forecast').textContent(), rangeProjection)
+    assert.equal(await checkPage.getByRole('button', {name:/Track outstanding check: (December matched|January outstanding|January scheduled pay)/}).count(),0)
+    psql("SELECT set_scheduled_cancellation('fictional-checking','winter-bill',true)")
+    const cancelled = history()
+    assert.equal((await post(checkPage,'winter-bill','2035-01-02'))[0],409)
+    assert.equal(history(),cancelled)
+    psql("SELECT set_scheduled_cancellation('fictional-checking','winter-bill',false)")
+    const unchanged = history()
+    assert.equal((await post(checkPage,'winter-other','2035-01-02'))[0],404)
+    assert.equal((await post(checkPage,'winter-pay','2035-01-02'))[0],409)
+    assert.equal((await post(checkPage,'winter-bill','2035-02-30'))[0],400)
+    assert.equal((await post(checkPage,'winter-bill','2034-12-30'))[0],409)
+    assert.equal((await post(checkPage,'winter-matched','2035-01-02'))[0],409)
+    assert.equal((await post(checkPage,'browser-winter','2035-01-02'))[0],404)
+    assert.equal(history(),unchanged)
+    assert.equal(count(),'0')
+    const submit = async () => {
+      await action(checkPage).click()
+      await checkPage.getByLabel('Expected clearing date').fill('2035-01-02')
+      await checkPage.getByRole('button',{name:'Save outstanding check'}).click()
+    }
+    const refuse = route => route.fulfill({status:409,json:{error:'The rehearsal refused the check.'}})
+    await checkPage.route('**/scheduled/check-intent',refuse)
+    await submit()
+    await status(checkPage).filter({hasText:'The rehearsal refused the check.'}).waitFor()
+    assert.equal(await checkPage.locator('#forecast').textContent(),rangeProjection)
+    assert.equal(count(),'0')
+    await checkPage.unroute('**/scheduled/check-intent',refuse)
+    await submit()
+    await status(checkPage).filter({hasText:'Outstanding check tracked.'}).waitFor()
+    assert.equal(count(),'1')
+    // Reset this synthetic intent only, so the same UI also exercises an actually committed but lost response.
+    psql("DELETE FROM check_intent WHERE account='fictional-checking' AND check_id='winter-bill'")
+    await checkPage.reload()
+    const drop = async route => {
+      assert.equal((await route.fetch()).status(),200)
+      await route.abort()
+    }
+    await checkPage.route('**/scheduled/check-intent',drop)
+    await submit()
+    await status(checkPage).filter({hasText:'Check not confirmed.'}).waitFor()
+    const assertTracked = async pg => {
+      await pg.locator('#check-list').getByText('December scheduled bill · Outstanding · Estimated clearing 2035-01-02',{exact:true}).waitFor()
+      assert.equal(await action(pg).count(),0)
+      assert.equal(await pg.locator('#forecast').textContent(),rangeProjection)
+      assert.deepEqual(await pg.locator('#entries tr').evaluateAll(rows => rows
+        .map(row => [0,2,4].map(column => row.cells[column].textContent))
+        .filter(([, , balance]) => balance !== '—')), [
+          ['2034-12-31','December matched check (Matched and posted)','$990.06'],
+          ['2035-01-01','January outstanding check (Outstanding)','$970.03'],
+          ['2035-01-02','December scheduled bill (Outstanding)','$870.01'],
+          ['2035-01-02','January scheduled pay','$900.05'],
+        ])
+    }
+    await assertTracked(checkPage)
+    await checkPage.unroute('**/scheduled/check-intent',drop)
+    assert.deepEqual(await post(checkPage,'winter-bill','2035-01-02'),
+      [200,{expectedClearing:'2035-01-02',result:'replayed'}])
+    assert.equal((await post(checkPage,'winter-bill','2035-01-01'))[0],409)
+    assert.equal(count(),'1')
+    assert.equal(psql("SELECT issued_on || '|' || assumed_on || '|' || delta FROM check_intent WHERE check_id='winter-bill'"),
+      '2034-12-31|2035-01-02|-10002')
+    assert.equal(history(),unchanged)
+    const priorPid = server.app.pid
+    await stop(server.app)
+    server = await start()
+    assert.notEqual(server.app.pid,priorPid)
+    const reopened = await browser.newPage()
+    await reopened.goto(server.url + urlPath)
+    await assertTracked(reopened)
+    await reopened.goto(server.url)
+    await reopened.locator('#opening-status').filter({hasText:'Fictional sample opening'}).waitFor()
+    assert.equal(await reopened.locator('#forecast').textContent(),defaultProjection)
+    console.log(JSON.stringify({revision, node:process.version, chromium:browser.version(),
+      checkIntent:{issued:'2034-12-31',expected:'2035-01-02',intentCount:1, debit:-10002,
+        running:[99006,97003,87001,90005], low:87001, ending:90005, freshAppAndContext:true,
+        invalidOrOutOfScopeRefused:true, lostResponseRefetchedWithoutSuccess:true, historyAndDefaultUnchanged:true}}))
+  }
+
   psql(`
     SELECT create_scheduled_entry('fictional-checking','july-expired','2034-07-02',1,'July unresolved check',-2500);
     SELECT record_check_intent('fictional-checking','july-expired','2034-07-03');
