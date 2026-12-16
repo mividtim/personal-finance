@@ -273,6 +273,17 @@ try {
     SELECT confirm_check_match('fictional-checking','winter-check','checks',2,'winter-matched');
     SELECT approve_statement_close('fictional-checking','2034-12-01','2034-12-30','fixture','browser-winter',100007);
   `)
+  // Check intent pins the original row's effective date and amount. A
+  // supported edit cannot move the matched row past its in-range posting.
+  psql(`
+    DO $proof$
+    BEGIN
+      PERFORM edit_scheduled_entry('fictional-checking','winter-matched','2035-01-03',99,'December matched check',-1001);
+      RAISE EXCEPTION 'Expected the check intent foreign key to refuse a date change';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END $proof$;
+  `)
+  assert.equal(psql("SELECT effective FROM read_scheduled_entries('fictional-checking') WHERE id='winter-matched'"), '2034-12-30')
   const rangePage = await browser.newPage()
   await rangePage.goto(server.url)
   await rangePage.locator('#opening-status').filter({hasText:'Fictional sample opening'}).waitFor()
@@ -328,7 +339,7 @@ try {
   console.log(JSON.stringify({revision, node:process.version, chromium:browser.version(), rangeOpening,
     rangeProjection, runningBalances:expectedRows.map(row => [row[0],row[2]]), reloadedInBrowser:true,
     rejected:['reversed','invalid calendar day','overlong','missing close','missing end','empty projection','unavailable close'],
-    staleBalancesCleared:true, defaultProjection}))
+    staleBalancesCleared:true, trackedEffectiveDateChangeRefused:true, defaultProjection}))
 
   psql(`
     SELECT create_scheduled_entry('fictional-checking','july-expired','2034-07-02',1,'July unresolved check',-2500);
