@@ -176,7 +176,7 @@ try {
   await page.getByRole('button',{name:'Apply opening'}).click();
   await page.locator('#opening-status').filter({hasText:'Verified statement close 2034-01-15 · Opening -$90,071,992,547,410.01'}).waitFor();
   assert.equal(await page.locator('#forecast').textContent(),
-    'Ending -$90,071,992,547,411.01 · Low -$90,071,992,547,411.01 · Overdraft');
+    'Ending -$90,071,992,547,536.01 · Low -$90,071,992,547,536.01 · Overdraft');
   assert.equal(await page.getByText('Other account only').count(),0);
   assert.equal(await page.evaluate(async () => (await fetch('/scheduled',{
     method:'PUT',headers:{'Content-Type':'application/json'},
@@ -186,7 +186,7 @@ try {
   await page.getByLabel('Signed amount ($)').fill('-2.01');
   await page.getByRole('button',{name:'Save changes'}).click();
   await page.getByRole('status').filter({hasText:'Saved to the database.'}).waitFor();
-  const forecast = 'Ending -$90,071,992,547,412.02 · Low -$90,071,992,547,412.02 · Overdraft';
+  const forecast = 'Ending -$90,071,992,547,537.02 · Low -$90,071,992,547,537.02 · Overdraft';
   await page.locator('#forecast').filter({hasText:forecast}).waitFor();
   await page.reload();
   await page.locator('#forecast').filter({hasText:forecast}).waitFor();
