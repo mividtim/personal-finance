@@ -86,3 +86,20 @@ test("PER-92 refuses conflicts, wrong account/base, and ambiguous posted identit
   assert.deepEqual(copy, prior);
   assert.deepEqual(base.rows, copyFromBase().rows);
 });
+
+test("PER-92 rejects contradictory handoff actions and report without leaking input or editing the copy", () => {
+  const delta = fictionalReturnDelta(base, later);
+  const copy = copyFromBase();
+  const original = structuredClone(base), originalCopy = structuredClone(copy);
+  const withWrongAction = structuredClone(delta);
+  withWrongAction.changes[1].action = "Correct scheduled debit";
+  const withWrongReport = { ...delta, report: delta.report.replace("Cancel scheduled debit",
+    "Correct scheduled debit") + "\n" + literal };
+  for (const handoff of [withWrongAction, withWrongReport]) {
+    assert.throws(() => applyFictionalReturnToCopy(copy, handoff),
+      /^Error: Fictional workbook delta refused$/);
+    assert.deepEqual(copy, originalCopy);
+    assert.deepEqual(base, original);
+  }
+  assert.equal(applyFictionalReturnToCopy(copy, delta).rows[1].status, "cancelled");
+});
