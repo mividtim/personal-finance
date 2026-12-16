@@ -187,6 +187,7 @@ try {
   console.log('PER-42 record limit accepted', await status.innerText())
 
   const isolated = page.locator('#csv-forecast')
+  const plan = page.getByLabel('Bundled fictional plan', { exact: true })
   const run = page.getByRole('button', { name: 'Run isolated forecast' })
   const clear = page.getByRole('button', { name: 'Clear isolated forecast' })
   const projected = page.locator('#csv-forecast-rows tr')
@@ -204,12 +205,17 @@ try {
     await isolated.waitFor({ state: 'hidden' })
     assert.equal(await projected.count(), 0)
   }
+  async function chooseOriginal() {
+    assert.equal(await plan.inputValue(), '')
+    assert.equal(await run.isVisible(), false)
+    await plan.selectOption('original')
+  }
   async function loadMatch() {
     await select(single)
     await expectStatus('2 valid, 0 invalid.')
     await checkpoints('1.00', '1.07')
     await expectStatus('Balances match.')
-    await run.waitFor()
+    await chooseOriginal()
     await noForecast()
     await run.click()
     await isolated.waitFor()
@@ -225,11 +231,52 @@ try {
     ['2034-03-07', 'Generated paycheck', '$2,250.00', '$676.07'],
     ['2034-03-13', 'Generated internet', '-$69.00', '$607.07']
   ])
-  assert.match(await isolated.innerText(), /Demo Checking.*2034-03-01.*2034-03-15/)
+  assert.match(await isolated.innerText(), /Demo Checking.*2034-03-01[\s\S]*2034-03-15/)
   await expectStatus('Forecast low · -$1,573.93')
   console.log('PER-45 opt-in from calculated close', JSON.stringify({
     source: await page.locator('#csv-forecast-source').innerText(), projection
   }))
+  async function verifyPlan(label, opening, low, ending, ignored) {
+    const source = await page.locator('#csv-forecast-source').innerText()
+    const window = await page.locator('#csv-forecast-window').innerText()
+    assert.ok(source.startsWith('Bundled fictional plan: ' + label))
+    assert.equal(window, 'Includes 2034-03-02 through 2034-03-15 (both dates included). Earlier and later plan dates are ignored.')
+    await expectStatus('Sample only. The scheduled pay and bills are fictional.')
+    await expectStatus('Forecast opening · ' + opening)
+    await expectStatus('Forecast low · ' + low)
+    await expectStatus('Forecast ending · ' + ending)
+    assert.deepEqual(await page.locator('#csv-forecast-ignored-entries li').allTextContents(), ignored)
+    return { source, window, opening, low, ending, ignored }
+  }
+  const originalPlan = await verifyPlan('Original rent and paycheck', '$1.07', '-$1,573.93', '$607.07', [])
+  await expectStatus('No plan entries outside the horizon.')
+  console.log('PER-56 original plan', JSON.stringify({ ...originalPlan, projection }))
+
+  await plan.selectOption('alternate')
+  await noForecast()
+  await run.click()
+  await isolated.waitFor()
+  const alternateProjection = await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent)))
+  // In cents: 107 - 8755 = -8648; + 120025 = 111377; - 160075 = -48698; + 80010 = 31312.
+  assert.deepEqual(alternateProjection, [
+    ['2034-03-01', 'Reconciled opening', '—', '$1.07'],
+    ['2034-03-02', 'Generated utility bill', '-$87.55', '-$86.48'],
+    ['2034-03-04', 'Generated first paycheck', '$1,200.25', '$1,113.77'],
+    ['2034-03-08', 'Generated rent', '-$1,600.75', '-$486.98'],
+    ['2034-03-15', 'Generated second paycheck', '$800.10', '$313.12']
+  ])
+  const alternatePlan = await verifyPlan('Split pay and bills', '$1.07', '-$486.98', '$313.12', [
+    '2034-03-01 · Generated bill before the anchor · -$25.01',
+    '2034-03-16 · Generated bill after the horizon · -$43.21'
+  ])
+  assert.deepEqual(await table(), [
+    ['2', '2034-03-01', 'Demo Checking', 'Late synthetic debit', '-3'],
+    ['3', '2034-02-28', 'Demo Checking', 'Earlier synthetic credit', '10']
+  ])
+  assert.equal(await forecastRows(), rowsBefore)
+  console.log('PER-56 alternate plan', JSON.stringify({ ...alternatePlan, projection: alternateProjection }))
+
   const advisory = page.getByRole('region', { name: 'Possible duplicate rows' })
   const duplicateRecords = page.locator('#duplicate-records li')
   const repeated = [
@@ -253,6 +300,7 @@ try {
   await expectStatus('Balances match.')
   const repeatedClose = await report.locator('dd').allTextContents()
   assert.deepEqual(repeatedClose, ['107', '0'])
+  await chooseOriginal()
   await run.click()
   await isolated.waitFor()
   assert.deepEqual(await projected.evaluateAll(rows => rows.map(row =>
@@ -298,7 +346,7 @@ try {
   await noForecast()
   assert.equal(await run.isVisible(), false)
   await expected.fill('1.07')
-  await run.waitFor()
+  await chooseOriginal()
   await noForecast()
   await run.click()
   await opening.fill('')
@@ -308,9 +356,12 @@ try {
   await noForecast()
   assert.equal(await run.isVisible(), false)
   await opening.fill('1.00')
+  await chooseOriginal()
   await run.click()
   await account.selectOption('')
   await noForecast()
+  assert.equal(await plan.inputValue(), '')
+  assert.equal(await plan.isDisabled(), true)
   assert.equal(await run.isVisible(), false)
   console.log('PER-45 clear and checkpoint or account changes discard the projection')
 
@@ -325,6 +376,8 @@ try {
     await expectStatus(message)
     await noForecast()
     assert.equal(await run.isVisible(), false)
+    assert.equal(await plan.inputValue(), '')
+    assert.equal(await plan.isDisabled(), true)
     console.log('PER-45 replacement cleared active projection', JSON.stringify(message))
   }
   await select(generated)
@@ -337,14 +390,42 @@ try {
   await select(header + '\n2034-03-01,Demo Checking,Zero,0.00')
   await expectStatus('1 valid, 0 invalid.')
   await checkpoints('90071992547409.91', '90071992547409.91')
+  await chooseOriginal()
   await run.click()
   await expectStatus('Projected balances exceed the exact cents range.')
   await noForecast()
-  await select(header + '\n9999-12-30,Demo Checking,Zero,0.00')
+  await select(header + '\n9999-12-17,Demo Checking,Zero,0.00')
+  await expectStatus('1 valid, 0 invalid.')
+  await checkpoints('1.07', '1.07')
+  await plan.selectOption('alternate')
+  await run.click()
+  await isolated.waitFor()
+  const cutoffRows = await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent)))
+  assert.deepEqual(cutoffRows.map(row => row[0]), [
+    '9999-12-17', '9999-12-18', '9999-12-20', '9999-12-24', '9999-12-31'
+  ])
+  const cutoffWindow = 'Includes 9999-12-18 through 9999-12-31 (both dates included). Earlier and later plan dates are ignored.'
+  await expectStatus(cutoffWindow)
+  await expectStatus('Forecast low · -$486.98')
+  await expectStatus('Forecast ending · $313.12')
+  const cutoffIgnored = await page.locator('#csv-forecast-ignored-entries li').allTextContents()
+  assert.deepEqual(cutoffIgnored, [
+    '9999-12-17 · Generated bill before the anchor · -$25.01',
+    '+010000-01-01 · Generated bill after the horizon · -$43.21'
+  ])
+  console.log('PER-56 calendar cutoff', JSON.stringify({ cutoffWindow, cutoffRows, cutoffIgnored }))
+
+  await select(header + '\n9999-12-18,Demo Checking,Zero,0.00')
   await expectStatus('1 valid, 0 invalid.')
   await checkpoints('0.00', '0.00')
   await expectStatus('Forecast horizon exceeds the supported calendar range.')
   assert.equal(await run.isVisible(), false)
+  await noForecast()
+  assert.equal(await plan.isDisabled(), true)
+  console.log('PER-56 calendar cutoff negative control', JSON.stringify({
+    close: '9999-12-18', refusal: await page.locator('#csv-forecast-status').innerText()
+  }))
   await loadMatch()
   assert.equal(await forecastLow.innerText(), forecastBefore)
   assert.equal(await forecastRows(), rowsBefore)
@@ -380,7 +461,7 @@ try {
   await expectStatus('Balances match.')
   const walkthroughClose = await report.locator('dd').allTextContents()
   assert.deepEqual(walkthroughClose, ['255000', '0'])
-  await run.waitFor()
+  await chooseOriginal()
   await noForecast()
   await run.click()
   await isolated.waitFor()
@@ -452,6 +533,7 @@ try {
   }
   const registerClose = await reconcileCedar(walkthrough, 'Register layout recognized.')
   const cashbookClose = await reconcileCedar(cashbook, 'Cashbook layout recognized.')
+  await chooseOriginal()
   await run.click()
   await isolated.waitFor()
   const cashbookProjection = await projected.evaluateAll(rows => rows.map(row =>
@@ -525,6 +607,8 @@ try {
   assert.deepEqual(effects, { calls: [], localKeys: 0, sessionKeys: 0 })
   console.log('PER-44 after-load effects', JSON.stringify({ requests, navigations, ...effects }))
   await page.reload()
+  assert.equal(await plan.inputValue(), '')
+  assert.equal(await plan.isDisabled(), true)
   await expectStatus('Choose a file or preview the sample.')
   assert.deepEqual(await table(), [])
   assert.equal(await report.isVisible(), false)

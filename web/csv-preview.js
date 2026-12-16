@@ -54,10 +54,18 @@
   const report = document.querySelector('#reconciliation-report')
   const calculated = document.querySelector('#calculated')
   const discrepancy = document.querySelector('#discrepancy')
+  const planChoice = document.querySelector('#csv-forecast-plan')
+  planChoice.add(new Option('Choose a plan', ''))
+  for (const [value, plan] of csvForecastPlans) planChoice.add(new Option(plan.label, value))
   const runForecast = document.querySelector('#run-csv-forecast')
   const forecastStatus = document.querySelector('#csv-forecast-status')
   const forecastPanel = document.querySelector('#csv-forecast')
   const forecastSource = document.querySelector('#csv-forecast-source')
+  const forecastWindow = document.querySelector('#csv-forecast-window')
+  const forecastOpening = document.querySelector('#csv-forecast-opening')
+  const forecastEnding = document.querySelector('#csv-forecast-ending')
+  const forecastIgnored = document.querySelector('#csv-forecast-ignored')
+  const ignoredEntries = document.querySelector('#csv-forecast-ignored-entries')
   const forecastLow = document.querySelector('#csv-forecast-low')
   const forecastRows = document.querySelector('#csv-forecast-rows')
   const clearForecast = document.querySelector('#clear-csv-forecast')
@@ -66,12 +74,19 @@
 
   function resetForecast() {
     forecastPanel.hidden = true
-    forecastSource.textContent = ''
-    forecastLow.textContent = ''
+    for (const field of [forecastSource, forecastWindow, forecastOpening, forecastLow, forecastEnding, forecastIgnored]) {
+      field.textContent = ''
+    }
+    ignoredEntries.replaceChildren()
     forecastRows.replaceChildren()
   }
 
   function renderReconciliation() {
+    planChoice.value = ''
+    renderForecastControls()
+  }
+
+  function renderForecastControls() {
     resetForecast()
     const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
     report.hidden = Boolean(outcome.message)
@@ -81,24 +96,36 @@
     discrepancy.textContent = outcome.discrepancy === undefined ? '' :
       (outcome.discrepancy > 0n ? '+' : '') + outcome.discrepancy
     const { error } = csvForecastOpening(parsed.rows ?? [], account.value, outcome)
-    runForecast.hidden = Boolean(error)
-    forecastStatus.textContent = error || 'Reconciled closing is ready to use.'
+    planChoice.disabled = Boolean(error)
+    runForecast.hidden = Boolean(error) || !csvForecastPlans.has(planChoice.value)
+    forecastStatus.textContent = error || 'Reconciled closing is ready to use. Choose a bundled fictional plan.'
   }
+
+  planChoice.addEventListener('change', renderForecastControls)
 
   runForecast.addEventListener('click', () => {
     const outcome = reconcileCsv(parsed, account.value, opening.value, expected.value)
     const candidate = csvForecastOpening(parsed.rows ?? [], account.value, outcome)
-    const forecast = candidate.error ? candidate : csvForecast(candidate)
+    const forecast = candidate.error ? candidate : csvForecast(candidate, planChoice.value)
     resetForecast()
     if (forecast.error) {
       runForecast.hidden = true
       forecastStatus.textContent = forecast.error
       return
     }
-    const { day, through, cents, rows, minimum } = forecast
-    forecastSource.textContent = 'Source · Reconciled fictional CSV · ' + account.value +
-      ' · Close on ' + day + ' · Horizon through ' + through
+    const { day, anchor, through, cents, plan, rows, minimum, ending, ignored } = forecast
+    forecastSource.textContent = plan + ' · Reconciled fictional CSV · ' + account.value + ' · Close on ' + day
+    forecastWindow.textContent = 'Includes ' + anchor + ' through ' + through +
+      ' (both dates included). Earlier and later plan dates are ignored.'
+    forecastOpening.textContent = 'Forecast opening · ' + formatExactUsdCents(cents)
     forecastLow.textContent = 'Forecast low · ' + formatExactUsdCents(minimum)
+    forecastEnding.textContent = 'Forecast ending · ' + formatExactUsdCents(ending)
+    forecastIgnored.textContent = ignored.length ? 'Ignored plan entries' : 'No plan entries outside the horizon.'
+    for (const { date, memo, amount } of ignored) {
+      const item = document.createElement('li')
+      item.textContent = date + ' · ' + memo + ' · ' + formatExactUsdCents(amount)
+      ignoredEntries.append(item)
+    }
     for (const { date, memo, amount, balance } of [
       { date: day, memo: 'Reconciled opening', balance: cents }, ...rows
     ]) {
@@ -117,7 +144,7 @@
   document.querySelector('#return-to-demo').addEventListener('click', renderReconciliation)
 
   clearForecast.addEventListener('click', () => {
-    renderReconciliation()
+    renderForecastControls()
     forecastStatus.textContent = 'Isolated forecast cleared.'
     runForecast.focus()
   })
