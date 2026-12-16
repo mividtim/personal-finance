@@ -1,5 +1,6 @@
 import { createPublicKey } from 'node:crypto'
-import { verifyAccessOwner } from '../src/auth/access-owner.mjs'
+import { candidateOwnerDiagnostics } from './owner-diagnostics.mjs'
+import { accessOwnerResult, verifyAccessOwner } from '../src/auth/access-owner.mjs'
 import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -36,6 +37,7 @@ function ownerConfig(env) {
 }
 const candidate = candidateConfig(process.env)
 const candidateOwner = candidate ? candidateOwnerConfig(process.env) : null
+const ownerDiagnostic = candidateOwnerDiagnostics(candidate, process.env.SCHEDULE_OWNER_DIAGNOSTICS)
 const owner = candidate ? null : ownerConfig(process.env)
 if (candidateOwner && !(await candidateOwner())) throw new Error('Invalid synthetic candidate trust bundle.')
 const cedarWorksheetRehearsal = !candidate && !owner && process.env.SCHEDULE_STATEMENT_REHEARSAL === '1'
@@ -257,9 +259,11 @@ const server = createServer(async (req, res) => {
       // Node keeps every field separately here; require exactly one assertion.
       const assertions = req.headersDistinct['cf-access-jwt-assertion']
       const trusted = assertions?.length === 1 && candidateOwner ? await candidateOwner() : null
-      if (assertions?.length !== 1 || (candidateOwner
-          ? !trusted || !verifyAccessOwner(assertions[0], trusted.config, trusted.now)
-          : !verifyAccessOwner(assertions[0], owner))) {
+      const result = assertions?.length !== 1 ? 'assertion' : candidateOwner
+        ? (trusted ? accessOwnerResult(assertions[0], trusted.config, trusted.now) : 'trust')
+        : (verifyAccessOwner(assertions[0], owner) ? 'allow' : 'verification')
+      if (result !== 'allow') {
+        ownerDiagnostic?.(result)
         return send(403, {error:'Owner authorization required.'})
       }
     }

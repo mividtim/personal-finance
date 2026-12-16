@@ -31,36 +31,46 @@ function decodeObject(segment) {
  * See https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/
  */
 export function verifyAccessOwner(assertion, config, now = Math.floor(Date.now() / 1000)) {
+  return accessOwnerResult(assertion, config, now) === 'allow';
+}
+
+// Internal fixed results only. No inputs or exception text leave this function.
+export function accessOwnerResult(assertion, config, now) {
   try {
-    if (typeof assertion !== 'string' || assertion.length > 16_384 || !time(now)) return false;
+    if (typeof assertion !== 'string' || assertion.length > 16_384 || !time(now)) return 'verification';
     const { issuer, audience, ownerSubject, ownerEmail, publicKeys } = config;
     const pinned = Object.hasOwn(config, 'ownerSubject'), emailMode = Object.hasOwn(config, 'ownerEmail');
     if (!text(issuer) || !text(audience) || !(publicKeys instanceof Map) ||
-        pinned === emailMode || !(pinned ? text(ownerSubject) : isAccessOwnerEmail(ownerEmail))) return false;
+        pinned === emailMode || !(pinned ? text(ownerSubject) : isAccessOwnerEmail(ownerEmail))) return 'verification';
     const origin = new URL(issuer);
-    if (origin.protocol !== 'https:' || origin.origin !== issuer) return false;
+    if (origin.protocol !== 'https:' || origin.origin !== issuer) return 'verification';
     const parts = assertion.split('.');
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3) return 'verification';
     const [protectedHeader, claims, signature] = parts;
     const header = decodeObject(protectedHeader);
     if (header.alg !== 'RS256' || header.typ !== 'JWT' || !text(header.kid) ||
-        Object.keys(header).some((key) => !['alg', 'typ', 'kid'].includes(key))) return false;
+        Object.keys(header).some((key) => !['alg', 'typ', 'kid'].includes(key))) return 'verification';
     const key = Map.prototype.get.call(publicKeys, header.kid);
     if (!(key instanceof KeyObject) || key.type !== 'public' || key.asymmetricKeyType !== 'rsa' ||
-        !(key.asymmetricKeyDetails?.modulusLength >= 2048)) return false;
+        !(key.asymmetricKeyDetails?.modulusLength >= 2048)) return 'verification';
     if (!verify('sha256', Buffer.from(protectedHeader + '.' + claims, 'ascii'),
-      { key, padding: constants.RSA_PKCS1_PADDING }, decode(signature))) return false;
+      { key, padding: constants.RSA_PKCS1_PADDING }, decode(signature))) return 'verification';
 
     const payload = decodeObject(claims);
     const { iss, aud, sub, email, type, iat, nbf, exp } = payload;
     if (!(iss === issuer && Array.isArray(aud) && aud.every(text) && aud.includes(audience) &&
-      type === 'app' && time(iat) && time(nbf) && time(exp) && iat <= now && nbf <= now && now < exp)) return false;
-    if (pinned) return text(email) && /^[^@]+@[^@]+$/.test(email) && sub === ownerSubject;
+      type === 'app' && time(iat) && time(nbf) && time(exp) && iat <= now && nbf <= now && now < exp)) return 'verification';
+    if (pinned) {
+      if (!text(email) || !/^[^@]+@[^@]+$/.test(email)) return 'verification';
+      return sub === ownerSubject ? 'allow' : 'owner';
+    }
     // Cloudflare's human app tokens carry an IdP-verified top-level email and
     // nonempty user ID. Service tokens carry common_name and an empty subject.
-    return email === ownerEmail && text(sub) && !/[\p{Cc}\p{Cf}]/u.test(sub) &&
-      !Object.hasOwn(payload, 'common_name');
+    if (!text(sub) || /[\p{Cc}\p{Cf}]/u.test(sub) || Object.hasOwn(payload, 'common_name')) {
+      return 'verification';
+    }
+    return email === ownerEmail ? 'allow' : 'owner';
   } catch {
-    return false;
+    return 'verification';
   }
 }
