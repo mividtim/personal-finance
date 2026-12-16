@@ -18,14 +18,14 @@ function rowsOf(rows, close) {
   for (const r of rows) {
     if (!r || !token(r.id) || ids.has(r.id) || r.account !== close.account ||
         !date(r.day) || r.day <= close.day || typeof r.cents !== "bigint" ||
-        r.cents >= 0n || typeof r.label !== "string" || r.label.length > 128 ||
+        r.cents >= 0n || typeof r.check !== "boolean" || typeof r.label !== "string" || r.label.length > 128 ||
         !["scheduled", "cancelled", "posted"].includes(r.status)) refuse();
     if (r.status === "posted") {
-      if (!token(r.posting) || postings.has(r.posting)) refuse();
+      if (!r.check || !token(r.posting) || postings.has(r.posting)) refuse();
       postings.add(r.posting);
     } else if (r.posting !== null) refuse();
     ids.set(r.id, { id: r.id, account: r.account, day: r.day, cents: r.cents,
-      label: r.label, status: r.status, posting: r.posting });
+      label: r.label, check: r.check, status: r.status, posting: r.posting });
   }
   return ids;
 }
@@ -42,7 +42,7 @@ export function fictionalReturnDelta(base, later) {
     const next = after.get(old.id);
     if (!next) refuse();
     if (same(old, next)) continue;
-    if (old.status !== "scheduled" || old.label !== next.label) refuse();
+    if (old.status !== "scheduled" || old.label !== next.label || old.check !== next.check) refuse();
     let action;
     if (next.status === "scheduled" && old.cents !== next.cents) action = "Correct scheduled debit";
     if (next.status === "cancelled" && same(old, { ...next, status: "scheduled" })) action = "Cancel scheduled debit";
