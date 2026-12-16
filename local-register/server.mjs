@@ -1,0 +1,92 @@
+import { createServer } from 'node:http'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+
+const exec = promisify(execFile)
+const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
+const port = Number(process.env.SCHEDULE_APP_PORT || '4173')
+if (!/^\d{1,5}$/.test(dbPort) || Number(dbPort) < 1 || Number(dbPort) > 65535 ||
+    !Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid local port')
+const account = 'fictional-checking'
+const origin = () => 'http://127.0.0.1:' + server.address().port
+const assets = new Map([
+  ['/', ['register.html', 'text/html']],
+  ['/register.js', ['register.js', 'text/javascript']],
+  ['/ledger.js', ['../web/ledger.js', 'text/javascript']],
+  ['/exact-usd.js', ['../web/exact-usd.js', 'text/javascript']],
+])
+
+// Fixed local, synthetic database. psql quotes all values as SQL literals;
+// -f - enables variable interpolation, unlike a SQL command passed via -c.
+async function sql(query, params = {}) {
+  const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1',
+    '-p', dbPort, '-U', 'postgres', '-d', 'easywind_synthetic', '-f', '-']
+  for (const [key, value] of Object.entries({account, ...params})) args.push('-v', key + '=' + value)
+  const result = exec('psql', args, {
+    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: 'disposable-ci-only'}
+  })
+  result.child.stdin.on('error', () => {})
+  result.child.stdin.end(query)
+  return (await result).stdout
+}
+const read = () => sql(`SELECT coalesce(json_agg(json_build_object(
+  'id', id, 'date', to_char(effective, 'YYYY-MM-DD'), 'position', position::text,
+  'description', description, 'delta', delta::text)
+  ORDER BY effective, position, id COLLATE "C"), '[]'::json)
+  FROM read_scheduled_entries(:'account');`)
+
+async function body(req) {
+  let raw = ''
+  req.setEncoding('utf8')
+  for await (const chunk of req) {
+    raw += chunk
+    if (raw.length > 2048) return null
+  }
+  try { return JSON.parse(raw) } catch { return null }
+}
+
+function valid(v, edit) {
+  if (!v || Object.keys(v).sort().join(',') !==
+      (edit ? 'date,delta,description,id,position' : 'date,delta,description,position')) return false
+  return typeof v.date === 'string' && /^2034-\d{2}-\d{2}$/.test(v.date) &&
+    Number.isFinite(Date.parse(v.date)) && new Date(v.date).toISOString().slice(0,10) === v.date &&
+    typeof v.description === 'string' && v.description.trim().length > 0 &&
+    v.description.length <= 60 && !v.description.includes('\0') &&
+    typeof v.position === 'string' && /^\d{1,6}$/.test(v.position) &&
+    typeof v.delta === 'string' && /^-?\d{1,9}$/.test(v.delta) &&
+    (!edit || (typeof v.id === 'string' && /^[a-z0-9-]{1,64}$/.test(v.id)))
+}
+
+const server = createServer(async (req, res) => {
+  const send = (status, value, type = 'application/json') => {
+    res.writeHead(status, {'Content-Type': type, 'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'"})
+    res.end(type === 'application/json' ? JSON.stringify(value) : value)
+  }
+  try {
+    if ('http://' + req.headers.host !== origin()) return send(403, {error:'Use the loopback URL.'})
+    if (req.method === 'GET' && assets.has(req.url)) {
+      const [file, mime] = assets.get(req.url)
+      return send(200, await readFile(new URL(file, import.meta.url)), mime + '; charset=utf-8')
+    }
+    if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
+    if (req.method === 'GET') return send(200, JSON.parse(await read()))
+    if (!['POST', 'PUT'].includes(req.method)) return send(405, {error:'Method not allowed.'})
+    if (req.headers.origin !== origin() || req.headers['content-type'] !== 'application/json') {
+      return send(403, {error:'Use the local register to save.'})
+    }
+    const edit = req.method === 'PUT'
+    const data = await body(req)
+    if (!valid(data, edit)) return send(400, {error:'Invalid scheduled entry.'})
+    const operation = edit ? 'edit_scheduled_entry' : 'create_scheduled_entry'
+    await sql("SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');",
+      {...data, id: edit ? data.id : randomUUID()})
+    return send(200, {saved:true})
+  } catch {
+    return send(503, {error:'Database operation could not be confirmed.'})
+  }
+})
+server.listen(port, '127.0.0.1', () => console.log(origin()))

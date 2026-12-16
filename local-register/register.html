@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fictional checking register</title>
+<h1>Fictional checking register</h1>
+<p>Local PostgreSQL test only. Don’t enter real financial data.</p>
+<p>2034 forecast · Opening $1,000.00 · Reserve $500.00</p>
+<p><output id="forecast" aria-live="polite"></output></p>
+<h2>Scheduled entries</h2>
+<form id="entry">
+  <p><label>Date <input name="date" type="date" min="2034-01-01" max="2034-12-31" required></label></p>
+  <p><label>Description <input name="description" maxlength="60" required></label></p>
+  <p><label>Signed amount ($) <input name="amount" inputmode="decimal" pattern="-?[0-9]{1,7}(\.[0-9]{1,2})?" required></label>
+  <small>Negative for bills; positive for paychecks.</small></p>
+  <p><label>Same-day order <input name="position" type="number" min="0" max="999999" step="1" value="10" required></label></p>
+  <button id="save" disabled>Save new entry</button>
+  <button id="cancel" type="button" hidden>Cancel edit</button>
+</form>
+<p id="status" role="status"></p>
+<table aria-label="Saved scheduled entries">
+  <thead><tr><th>Date</th><th>Order</th><th>Description</th><th>Change</th><th>Forecast balance</th><th>Action</th></tr></thead>
+  <tbody id="entries"></tbody>
+</table>
+<script src="/exact-usd.js"></script>
+<script src="/ledger.js"></script>
+<script src="/register.js"></script>
+</html>
