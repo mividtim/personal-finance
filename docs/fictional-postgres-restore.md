@@ -10,8 +10,14 @@ secrets. There is no supported mode for a workstation, existing DB URL, or remot
 operator host.
 
 The harness checks the service role, fixed database name, server version,
-cluster identity and target emptiness. It refuses source, non-fixture database,
-same-cluster and nonempty-target selections. It uses `pg_dump --format=custom`
+cluster identity, and target schema against a schema-only dump of the pristine
+source cluster's `template1`. The comparison includes dumpable objects such as
+routines, types, operators, ownership and ACLs, not just tables. A fixed dump
+restriction key makes the two schema streams comparable without omitting SQL;
+neither stream is written or logged. The harness refuses source, non-fixture
+database, same-cluster and nonempty-target selections. It explicitly creates a
+routine-only target, verifies restore is refused and the target is unchanged,
+then drops that routine before the successful restore. It uses `pg_dump --format=custom`
 on the fictional source and `pg_restore --single-transaction --exit-on-error`
 on the separate fixture target only, without `--create` or `--clean`.
 Both clients come from the pinned PostgreSQL image. The archive is private

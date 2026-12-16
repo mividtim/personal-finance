@@ -45,13 +45,35 @@ function identity(container, database, role) {
   return system;
 }
 
-function eligibleTarget(container, database, sourceSystem) {
+function schema(container, database) {
+  // A fixed alphanumeric key makes schema-only output reproducible without
+  // removing SQL lines, comments, ownership, ACLs, or any object definitions.
+  return run(container, 'pg_dump', '-U', 'postgres', '-d', database,
+    '--schema-only', '--restrict-key=FictionalRehearsalSchema');
+}
+
+function eligibleTarget(container, database, sourceSystem, pristineSchema) {
   if (container !== target || container === source || database !== targetDb) return false;
   if (identity(container, database, 'target') === sourceSystem) return false;
   return sql(container, database, `
     SELECT NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace)
       AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN
-        ('pg_catalog', 'information_schema', 'pg_toast', 'public'));`) === 't';
+        ('pg_catalog', 'information_schema', 'pg_toast', 'public'));`) === 't' &&
+    schema(container, database) === pristineSchema;
+}
+
+function restoreArchive(container, database, sourceSystem, pristineSchema, archive) {
+  if (!eligibleTarget(container, database, sourceSystem, pristineSchema)) return false;
+  const input = openSync(archive, 'r');
+  try {
+    const restore = spawnSync('docker', ['exec', '-i', container, 'pg_restore', '-U', 'postgres',
+      '-d', database, '--no-owner', '--no-acl', '--single-transaction', '--exit-on-error'],
+    { stdio: [input, 'ignore', 'ignore'] });
+    requireTrue(restore.status === 0);
+  } finally {
+    closeSync(input);
+  }
+  return true;
 }
 
 function snapshot(container, database) {
@@ -95,11 +117,14 @@ try {
     /^[a-f0-9]{64}$/.test(target ?? '') && source !== target);
   stage = 'source and target preflight';
   const sourceSystem = identity(source, sourceDb, 'source');
-  requireTrue(!eligibleTarget(source, targetDb, sourceSystem));
-  requireTrue(!eligibleTarget(target, sourceDb, sourceSystem));
-  requireTrue(!eligibleTarget(target, 'postgres', sourceSystem));
-  requireTrue(!eligibleTarget(target, targetDb, identity(target, targetDb, 'target')));
-  requireTrue(eligibleTarget(target, targetDb, sourceSystem));
+  // Read the pristine template from the separate, pinned source cluster.
+  const pristineSchema = schema(source, 'template1');
+  requireTrue(pristineSchema.length > 0 && schema(source, sourceDb) === pristineSchema);
+  requireTrue(!eligibleTarget(source, targetDb, sourceSystem, pristineSchema));
+  requireTrue(!eligibleTarget(target, sourceDb, sourceSystem, pristineSchema));
+  requireTrue(!eligibleTarget(target, 'postgres', sourceSystem, pristineSchema));
+  requireTrue(!eligibleTarget(target, targetDb, identity(target, targetDb, 'target'), pristineSchema));
+  requireTrue(eligibleTarget(target, targetDb, sourceSystem, pristineSchema));
   requireTrue(sql(source, sourceDb,
     "SELECT NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace);") === 't');
   console.log('PASS: separate PostgreSQL 16.10 clusters; source and non-fixture targets rejected.');
@@ -157,18 +182,22 @@ try {
   }
   requireTrue(statSync(archive).size > 0);
 
+  stage = 'routine-only dirty target refusal';
+  sql(target, targetDb, `CREATE FUNCTION public.rehearsal_guard_probe() RETURNS integer
+    LANGUAGE sql IMMUTABLE AS 'SELECT 17';`);
+  requireTrue(sql(target, targetDb,
+    "SELECT NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace);") === 't');
+  const dirtySchema = schema(target, targetDb);
+  requireTrue(dirtySchema !== pristineSchema);
+  requireTrue(!restoreArchive(target, targetDb, sourceSystem, pristineSchema, archive));
+  requireTrue(schema(target, targetDb) === dirtySchema);
+  requireTrue(sql(target, targetDb, 'SELECT public.rehearsal_guard_probe();') === '17');
+  sql(target, targetDb, 'DROP FUNCTION public.rehearsal_guard_probe();');
+  console.log('PASS: refused a target with only a custom routine before restore; target unchanged.');
+
   stage = 'isolated restore';
-  requireTrue(eligibleTarget(target, targetDb, sourceSystem));
-  const input = openSync(archive, 'r');
-  try {
-    const restore = spawnSync('docker', ['exec', '-i', target, 'pg_restore', '-U', 'postgres',
-      '-d', targetDb, '--no-owner', '--no-acl', '--single-transaction', '--exit-on-error'],
-    { stdio: [input, 'ignore', 'ignore'] });
-    requireTrue(restore.status === 0);
-  } finally {
-    closeSync(input);
-  }
-  requireTrue(!eligibleTarget(target, targetDb, sourceSystem));
+  requireTrue(restoreArchive(target, targetDb, sourceSystem, pristineSchema, archive));
+  requireTrue(!restoreArchive(target, targetDb, sourceSystem, pristineSchema, archive));
   console.log('PASS: private archive restored; non-empty target refused.');
 
   stage = 'restored parity and unchanged source';
