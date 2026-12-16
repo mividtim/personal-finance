@@ -1,0 +1,20 @@
+name: linked card PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linked-card:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify a linked card payoff on disposable PostgreSQL
+        run: |
+          git rev-parse HEAD
+          node tests/linked-card-postgres.mjs
