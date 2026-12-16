@@ -1,0 +1,37 @@
+name: local scheduled register
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  scheduled-register:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: easywind_synthetic
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d easywind_synthetic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SCHEDULE_DB_PORT: '55432'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Prepare disposable synthetic database
+        env:
+          PGPASSWORD: disposable-ci-only
+        run: |
+          psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f local-register/fixtures.sql
+      - name: Run the local register in Chromium across app restarts
+        run: node tests/scheduled-register-browser.mjs
