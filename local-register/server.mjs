@@ -142,8 +142,7 @@ const readRange = (statement, end) => sql(`
   )
   SELECT json_build_object(
     'entries', (${entryQuery.replace(":'account'", '$1')}
-      WHERE effective <= $3::date
-        OR id IN (SELECT check_id FROM checks WHERE forecast_on IS NOT NULL)),
+      WHERE effective <= $3::date),
     'checks', (SELECT coalesce(json_agg(json_build_object(
       'id', check_id, 'assumed', to_char(assumed_on, 'YYYY-MM-DD'),
       'posted', to_char(posted_on, 'YYYY-MM-DD'), 'source', posting_key,
