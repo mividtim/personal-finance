@@ -57,6 +57,34 @@ const rehearsalLogOptions = [
   'log_min_error_statement=panic', 'log_min_messages=panic',
   'log_parameter_max_length=0', 'log_parameter_max_length_on_error=0'
 ].map(option => '-c ' + option).join(' ')
+// Require DBA-provisioned defaults on the exact connection before it can
+// execute a bound candidate write. Do not grant runtime SET privileges.
+const candidateLogSafe = `SELECT
+  current_setting('log_statement') = 'none'
+  AND NOT current_setting('log_duration')::boolean
+  AND current_setting('log_min_duration_statement') = '-1'
+  AND current_setting('log_min_duration_sample') = '-1'
+  AND current_setting('log_transaction_sample_rate')::numeric = 0
+  AND current_setting('log_parameter_max_length') = '0'
+  AND current_setting('log_parameter_max_length_on_error') = '0'
+  AND current_setting('log_error_verbosity') = 'terse'
+  AND current_setting('log_min_messages') = 'error'
+  AS candidate_log_safe`
+async function candidateWrite(edit, data) {
+  const statement = edit
+    ? "SELECT 'saved' FROM public.edit_scheduled_entry($1, $2, $3, $4, $5, $6)"
+    : 'SELECT public.candidate_scheduled_create($1, $2, $3, $4, $5)'
+  const bind = edit ? ':account :id :date :position :description :delta'
+    : ':id :date :position :description :delta'
+  const result = await sql(candidateLogSafe + String.raw` \gset
+\if :candidate_log_safe
+` + statement + ' ' + String.raw`\bind ` + bind + String.raw`
+\g
+\endif
+`, data)
+  if (!result.trim()) throw new Error('Candidate write did not execute.')
+  return result
+}
 async function sql(query, params = {}, privateRehearsal = false) {
   const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', db.host,
     '-p', db.port, '-U', db.user, '-d', db.database, '-f', '-']
@@ -171,9 +199,14 @@ const server = createServer(async (req, res) => {
       return send(404, {error:'Candidate entry not found.'})
     }
     const operation = edit ? 'edit_scheduled_entry' : 'submit_scheduled_create'
-    const result = await sql(candidate && !edit ?
-      "SELECT public.candidate_scheduled_create(:'id', :'date', :'position', :'description', :'delta');" :
-      "SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');", data)
+    let result
+    try {
+      result = candidate ? await candidateWrite(edit, data) :
+        await sql("SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');", data)
+    } catch {
+      if (candidate) console.error('Candidate scheduled write could not be confirmed.')
+      return send(503, {error:'Database operation could not be confirmed.'})
+    }
     if (edit) return send(200, {saved:true})
     const receipt = JSON.parse(result)
     return receipt.conflict ? send(409, {error:'Create ID already used for a different entry.'}) :
@@ -208,6 +241,7 @@ if (candidate) {
         AND NOT has_table_privilege(current_user, 'public.scheduled_create_receipts', 'DELETE');`)
       if (capability.trim() !== 't') throw new Error()
     }
+    if ((await sql(candidateLogSafe + ';')).trim() !== 't') throw new Error()
     await readRegister('')
   } catch {
     throw new Error('Candidate database connection or role rejected.')
