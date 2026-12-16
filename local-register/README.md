@@ -265,3 +265,22 @@ close and date range to see its persisted occurrences. An uncertain save can
 be retried with the same identifier after reloading the same browser tab.
 There are no edit/cancel actions, bank instructions, history writes, or
 monthly creation routes in either signed-owner mode or static hosting.
+
+### Skip or restore one synthetic monthly occurrence
+
+Apply a bounded statement-close forecast on the disposable fixture register
+with migrations 008 and 009 and both `SCHEDULE_MONTHLY_REHEARSAL=1` and
+`SCHEDULE_MONTHLY_SKIP_REHEARSAL=1`. Choose **Skip month** on the bill row
+(not a same-day manual item). The skipped row stays visible with no running
+balance and a **Restore month** action; its original effective date and exact
+debit are unchanged. The default outlook, other accounts, signed modes and
+static demo do not gain access to this action. This is not a payment action.
+
+After a failed or lost response the register rereads the applied range and
+does not retry the write automatically. The fixture route locks the same
+series before checking the supplied prior state, so concurrent writes through
+that route cannot knowingly apply opposite stale state. This is a boolean
+comparison, not a revision token: it cannot detect two transitions returning
+to the original state, and does not coordinate with callers writing directly
+to the domain outside the fixture route. The fresh view is a database snapshot,
+not a guarantee that another tab cannot make a later change.

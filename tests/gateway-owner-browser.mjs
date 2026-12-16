@@ -7,7 +7,7 @@ import { chromium } from 'playwright'
 const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
 const env = {PATH:process.env.PATH, SCHEDULE_DB_PORT:dbPort, SCHEDULE_APP_PORT:'0',
   SCHEDULE_STATEMENT_REHEARSAL:'1', SCHEDULE_GATEWAY_OWNER:'1',
-  SCHEDULE_MONTHLY_REHEARSAL:'1', SCHEDULE_MONTHLY_CREATE_REHEARSAL:'1'}
+  SCHEDULE_MONTHLY_REHEARSAL:'1', SCHEDULE_MONTHLY_CREATE_REHEARSAL:'1', SCHEDULE_MONTHLY_SKIP_REHEARSAL:'1'}
 const command = ['local-register/server.mjs']
 const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength:2048})
 const config = {issuer:'https://fictional-gateway.example', audience:'fictional-app',
@@ -84,6 +84,9 @@ try {
   for (const path of ['/scheduled/monthly','/scheduled/monthly/preview']) {
     assert.equal((await request(path,post,{Origin:url})).status,404)
   }
+  assert.equal(await page.locator('[data-monthly-skip-rehearsal]').count(),0)
+  assert.equal((await request('/scheduled/monthly/occurrence',{...post,method:'PUT'},{Origin:url})).status,404)
+  console.log('Signed fixture owner denied skip/restore route and UI.')
   console.log('Signed fixture owner denied both monthly bill endpoints and omitted the form even with fixture flags enabled.')
   for (const [path,options] of routes.filter(([path]) => path.startsWith('/statement-rehearsal'))) {
     assert.equal((await request(path,options,{Origin:url})).status,404,path)
