@@ -47,7 +47,19 @@ const conflictDescription = 'CI conflicting retry payload e628f4c0'
 const refusalAmount = '-86502147'
 const refusalId = '6dfdbe8c-8a63-4d67-91fe-5bb99031a783'
 psql(`ALTER TABLE scheduled_entries ADD CONSTRAINT candidate_ci_refusal CHECK (delta <> ${refusalAmount});`)
-const asApp = query => psql(`SET ROLE ${user}; ${query}`)
+const directDescription = 'CI direct refusal 3b922480'
+const directId = '5ab9b9de-e592-478e-bf65-da9bdd82508e'
+const directAmount = '-75209638'
+const expectDirectDenial = (query, state) => {
+  const result = spawnSync('psql',['-XAtw','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate',
+    '-h','127.0.0.1','-p',port,'-U',user,'-d','easywind_synthetic',
+    '-v','account=fictional-checking','-v','id='+directId,'-v','description='+directDescription,
+    '-v','delta='+directAmount], {
+    input:query,encoding:'utf8',env:{PATH:process.env.PATH,PGPASSWORD:password}
+  })
+  assert.ok(result.status === 3 && new RegExp('ERROR:\\s+'+state+'\\b').test(result.stderr),
+    'Dedicated role did not return the expected generic SQLSTATE.')
+}
 const current = () => psql("SELECT delta FROM scheduled_entries WHERE id='candidate-edit';").trim()
 const keys = generateKeyPairSync('rsa',{modulusLength:2048})
 const cfg = {issuer:'https://fixture-access.example',audience:'candidate',ownerSubject:'owner',
@@ -66,7 +78,7 @@ const dir = mkdtempSync(join(tmpdir(),'candidate-test-'))
 let browser, app, target, proxy, dropped = false, dropNext = false, output = '', proxyAssertion = owner
 const privateCanaries = [password,owner,other,cfg.pem,cfg.pem.split('\n')[1],
   refusalDescription,refusalCreate,refusalAmount,refusalId,committedDescription,retryDescription,
-  conflictDescription, 'fictional-checking']
+  conflictDescription, 'fictional-checking',directDescription,directId,directAmount]
 let candidateDbEvidence = ''
 const bundlePath = join(dir,'trusted.json')
 const material = (kid,pair,notBefore=now-60,notAfter=now+600) => ({kid,alg:'RS256',
@@ -216,16 +228,23 @@ try {
   await stop()
 
   psql(readFileSync('tests/candidate-create-role.sql','utf8'))
-  const direct = "('fictional-checking','00000000-0000-4000-8000-000000000001','2034-01-19',10,'Synthetic database check',-400)"
+  const directArgs = "($1,$2,DATE '2034-01-19',10,$3,$4)"
+  const bindDirect = String.raw` \bind :account :id :description :delta
+\g
+`
   for (const sql of [
-    'INSERT INTO public.scheduled_entries VALUES '+direct,
-    'DELETE FROM public.scheduled_entries',
-    "INSERT INTO public.scheduled_create_receipts VALUES ('fictional-checking','x','{}')",
-    'SELECT original FROM public.scheduled_create_receipts',
-    'SELECT * FROM public.workbook_entries',
-    'SELECT public.submit_scheduled_create'+direct,
-    "SELECT public.candidate_scheduled_create('00000000-0000-4000-8000-000000000001','2035-01-19',10,'Invalid date',-400)"
-  ]) assert.throws(()=>asApp(sql))
+    'INSERT INTO public.scheduled_entries VALUES '+directArgs+bindDirect,
+    'DELETE FROM public.scheduled_entries;',
+    'INSERT INTO public.scheduled_create_receipts VALUES ($1,$2,$3)' + String.raw` \bind :account :id '{}'
+\g
+`,
+    'SELECT original FROM public.scheduled_create_receipts;',
+    'SELECT * FROM public.workbook_entries;',
+    'SELECT public.submit_scheduled_create'+directArgs+bindDirect
+  ]) expectDirectDenial(sql,'42501')
+  expectDirectDenial("SELECT public.candidate_scheduled_create($1,DATE '2035-01-19',10,$2,$3)" + String.raw` \bind :id :description :delta
+\g
+`,'22023')
   await start(create)
   const created = {id:'00000000-0000-4000-8000-000000000001', description:conflictDescription,
     date:'2034-01-19',position:'10',delta:'-400'}
@@ -373,5 +392,5 @@ try {
   rmSync(dir,{recursive:true,force:true})
   const databaseOutput = dbLogs()
   assert.ok([...privateCanaries,'LOG-CANARY'].every(value=>!output.includes(value)
-    && (value === 'fictional-checking' || !databaseOutput.includes(value))), 'Candidate canary appeared in captured logs.')
+    && !databaseOutput.includes(value)), 'Candidate canary appeared in captured logs.')
 }
