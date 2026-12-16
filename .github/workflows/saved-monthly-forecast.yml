@@ -1,4 +1,43 @@
-
+name: saved monthly checking forecast
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  saved-monthly-forecast:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: easywind_synthetic
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d easywind_synthetic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SCHEDULE_DB_PORT: '55432'
+      SCHEDULE_CHECK_INTENT_REHEARSAL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Prepare disposable synthetic database
+        env:
+          PGPASSWORD: disposable-ci-only
+        run: |
+          psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/007-scheduled-cancellation.sql -f db/008-monthly-checking.sql -f tests/saved-monthly-fixture.sql >/dev/null 2>&1
+      - name: Exercise fictional saved monthly forecast in Chromium
+        run: node tests/saved-monthly-browser.mjs
       - name: Create and retry a fictional monthly bill in Chromium
         env:
           MONTHLY_PG_CONTAINER: ${{ job.services.postgres.id }}
