@@ -13,10 +13,35 @@ const openingStatus = document.querySelector('#opening-status')
 const checkDetails = document.querySelector('#check-details')
 const checkList = document.querySelector('#check-list')
 const rangeForm = document.querySelector('#forecast-range')
+const worksheetPanel = document.querySelector('#worksheet-preview')
+const worksheetButton = worksheetPanel?.querySelector('button')
+const worksheetStatus = worksheetPanel?.querySelector('output')
+const worksheetRows = worksheetPanel?.querySelector('ul')
+const worksheetTable = worksheetPanel?.querySelector('table')
+let rangeApplied = false
+function clearWorksheet() {
+  if (!worksheetPanel) return
+  worksheetButton.disabled = true
+  worksheetStatus.textContent = ''
+  worksheetRows.replaceChildren()
+  worksheetTable.tBodies[0].replaceChildren()
+  worksheetTable.hidden = true
+}
+function invalidateWorksheet() {
+  rangeApplied = false
+  clearWorksheet()
+}
+rangeForm?.addEventListener('input', invalidateWorksheet)
+openingChoice.addEventListener('change', invalidateWorksheet)
+if (worksheetButton) worksheetButton.onclick = () => {
+  if (!rangeApplied || worksheetButton.disabled) return
+  refresh(true).catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
+}
 const savedCloseChoice = document.querySelector('#saved-close-picker select')
 const savedCloseStatus = document.querySelector('#saved-close-picker [role="status"]')
 if (savedCloseChoice) {
   savedCloseChoice.onchange = () => {
+    invalidateWorksheet()
     if (savedCloseChoice.value) rangeForm.elements.close.value = savedCloseChoice.value
   }
   rangeForm.elements.close.addEventListener('input', () => syncSavedClose())
@@ -57,6 +82,7 @@ const lockOpening = locked => {
   if (savedCloseChoice) savedCloseChoice.disabled = locked || savedCloseChoice.options.length < 2
 }
 function clearForecast(message) {
+  clearWorksheet()
   openingStatus.textContent = message
   summary.textContent = ''
   checkDetails.hidden = true
@@ -67,12 +93,14 @@ function clearForecast(message) {
 }
 openingForm.onsubmit = event => {
   event.preventDefault()
+  invalidateWorksheet()
   selected = openingChoice.value
   if (rangeForm) rangeForm.reset()
   applyForecast(new URLSearchParams(selected ? {statement: selected} : {}))
 }
 if (rangeForm) rangeForm.onsubmit = event => {
   event.preventDefault()
+  rangeApplied = true
   selected = rangeForm.elements.close.value
   applyForecast(new URLSearchParams({statement:selected, end:rangeForm.elements.end.value}))
 }
@@ -113,20 +141,24 @@ function reset() {
 }
 cancel.onclick = () => { reset(); statusLine.textContent = '' }
 
-async function refresh() {
+async function refresh(compare = false) {
+  clearWorksheet()
+  let worksheetApplicable = false
   lockOpening(true)
   save.disabled = true
   // Clear verified figures before attempting to revalidate the database snapshot.
   if (selected || hasRange()) clearForecast('Checking statement close…')
   try {
-    const response = await fetch('/register-state?' + params)
+    const query = new URLSearchParams(params)
+    if (compare) query.set('worksheet', 'paper-harbor')
+    const response = await fetch('/register-state?' + query)
     if (hasRange() && response.status === 400) {
       clearForecast('Enter a valid statement close and a later end date, up to 366 projected days. No forecast shown.')
       save.disabled = false
       return
     }
     if (!response.ok) throw new Error('Read failed')
-    const {entries, closes, checks} = await response.json()
+    const {entries, closes, checks, worksheet} = await response.json()
     openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
     for (const close of closes) {
       openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
@@ -136,7 +168,6 @@ async function refresh() {
     openingChoice.value = selected
     const valid = !selected || (checkpoint && checkpoint.balance !== null)
     const opening = !selected ? 100000n : valid ? BigInt(checkpoint.balance) : null
-    let balance = opening, minimum = opening
     const tracked = new Map(checks.filter(check => check.id !== null).map(check => [check.id, check]))
     const review = checks.some(check => ['unresolved-posting', 'assumption-needs-review'].includes(check.state))
     const descriptions = new Map(entries.map(entry => [entry.id, entry.description]))
@@ -174,18 +205,18 @@ async function refresh() {
       // Sort is stable; ties keep the database's explicit ID order.
       return order < 0n ? -1 : order > 0n ? 1 : 0
     })
+    const effects = display.filter(entry => {
+      const check = tracked.get(entry.id)
+      return valid && !review && (check ? check.delta !== null : !selected || entry.date > selected)
+    })
+    const {balance, minimum, running} = projectEffects(opening, effects)
     const rows = display.map(entry => {
       const check = tracked.get(entry.id)
-      const included = valid && !review &&
-        (check ? check.delta !== null : !selected || entry.date > selected)
-      if (included) {
-        balance += BigInt(entry.delta)
-        if (balance < minimum) minimum = balance
-      }
+      const included = running.has(entry)
       const row = document.createElement('tr')
       for (const value of [entry.date, check?.date ? '—' : entry.position,
         check ? entry.description + ' (' + checkLabels[check.state] + ')' : entry.description,
-        formatExactUsdCents(entry.delta), included ? formatExactUsdCents(balance) : '—']) {
+        formatExactUsdCents(entry.delta), included ? formatExactUsdCents(running.get(entry)) : '—']) {
         row.insertCell().textContent = value
       }
       const edit = document.createElement('button')
@@ -229,12 +260,65 @@ async function refresh() {
         'Ending ' + formatExactUsdCents(balance) +
         ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
     }
+    if (worksheetPanel) {
+      worksheetPanel.hidden = !hasRange()
+      worksheetApplicable = !!(rangeApplied && hasRange() && valid && !review)
+      if (compare && worksheet && worksheetApplicable) {
+        renderWorksheet(worksheet, opening, {balance, minimum}, entries, effects)
+      }
+    }
     document.querySelector('#default-horizon').textContent = hasRange() ? 'Custom forecast range · Reserve $500.00' : '2034 forecast · Reserve $500.00'
     save.disabled = false
   } finally {
     await refreshSavedCloses()
     lockOpening(false)
+    if (worksheetButton) worksheetButton.disabled = !(worksheetApplicable && rangeApplied)
   }
+}
+
+// Same ordered, exact-cents running projection for both views.
+function projectEffects(opening, effects) {
+  let balance = opening, minimum = opening
+  const running = new Map()
+  for (const effect of effects) {
+    balance += BigInt(effect.delta)
+    if (balance < minimum) minimum = balance
+    running.set(effect, balance)
+  }
+  return {balance, minimum, running}
+}
+function renderWorksheet(worksheet, opening, saved, entries, effects) {
+  const prefix = 'Worksheet cutoff ' + worksheet.cutoff + ' · '
+  if (worksheet.refusal) {
+    worksheetStatus.textContent = prefix + worksheet.refusal
+    return
+  }
+  const {staged, excluded} = worksheet
+  const counts = staged.length + ' staged · ' + excluded + ' excluded'
+  const key = entry => JSON.stringify([entry.date, entry.description.trim(), BigInt(entry.delta).toString()])
+  const savedKeys = new Set([...entries, ...effects].map(key))
+  if (staged.some(entry => savedKeys.has(key(entry)))) {
+    worksheetStatus.textContent = prefix + counts + ' · Comparison withheld: potential duplicate of a saved scheduled entry.'
+    return
+  }
+  worksheetStatus.textContent = prefix + counts
+  for (const entry of staged) {
+    const item = document.createElement('li')
+    item.textContent = entry.date + ' · ' + entry.description + ' · ' + formatExactUsdCents(entry.delta)
+    worksheetRows.append(item)
+  }
+  const projection = projectEffects(opening, [...effects, ...staged].sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  for (const [metric, label] of [['balance', 'Ending'], ['minimum', 'Lowest']]) {
+    const row = worksheetTable.tBodies[0].insertRow()
+    const heading = document.createElement('th')
+    heading.scope = 'row'
+    heading.textContent = label
+    row.append(heading)
+    row.insertCell().textContent = formatExactUsdCents(saved[metric])
+    row.insertCell().textContent = formatExactUsdCents(projection[metric])
+  }
+  worksheetTable.hidden = false
 }
 
 form.onsubmit = async event => {

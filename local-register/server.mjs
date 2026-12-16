@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { candidateOwnerConfig } from './candidate-owner.mjs'
 import { candidateConfig } from './candidate-config.mjs'
+import { worksheetPreview } from './worksheet-preview.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
 
 const exec = promisify(execFile)
@@ -229,7 +230,8 @@ const server = createServer(async (req, res) => {
         if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
       }
       if ((candidate || owner) && assetPath === '/') {
-        content = content.replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
+        content = content.replace(/<section id="worksheet-preview"[^>]*>[\s\S]*?<\/section>/, '')
+          .replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
       }
       return send(200, content, mime + '; charset=utf-8')
     }
@@ -248,7 +250,14 @@ const server = createServer(async (req, res) => {
             !Number.isInteger(days) || days < 1 || days > 366) {
           return send(400, {error:'Invalid or unavailable forecast range.'})
         }
-        return send(200, JSON.parse(await readRange(requested, end)))
+        const worksheet = params.has('worksheet')
+        if (worksheet && (owner || params.getAll('worksheet').length !== 1 ||
+            params.get('worksheet') !== 'paper-harbor')) return send(400, {error:'Worksheet preview unavailable.'})
+        const snapshot = JSON.parse(await readRange(requested, end))
+        if (worksheet && snapshot.closes.some(close => close.date === requested && close.balance !== null)) {
+          snapshot.worksheet = worksheetPreview(requested, end)
+        }
+        return send(200, snapshot)
       }
       const statement = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : ''
       return send(200, JSON.parse(await readRegister(statement)))
