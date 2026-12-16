@@ -3,6 +3,9 @@ import { constants, KeyObject, verify } from 'node:crypto';
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const base64url = /^[A-Za-z0-9_-]+$/;
 const text = (value) => typeof value === 'string' && value.length > 0 && !/\s/.test(value);
+// Deliberately conservative: one exact address, no trimming, aliasing or case folding.
+export const isAccessOwnerEmail = (value) => typeof value === 'string' && value.length <= 254 && !/\s/.test(value) &&
+  /^[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/.test(value);
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
 
 function decode(segment) {
@@ -22,7 +25,7 @@ function decodeObject(segment) {
 /**
  * Verify the sole compact Cf-Access-Jwt-Assertion, independent of HTTP.
  * Configuration must come from the trusted caller, never from request input:
- * issuer (exact HTTPS origin), audience, ownerSubject, and publicKeys (Map of
+ * issuer (exact HTTPS origin), audience, exactly one of ownerSubject or ownerEmail, and publicKeys (Map of
  * kid to public RSA KeyObject). Provision keys from the configured issuer
  * separately; this module performs no lookup, I/O, or logging.
  * See https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/
@@ -30,8 +33,10 @@ function decodeObject(segment) {
 export function verifyAccessOwner(assertion, config, now = Math.floor(Date.now() / 1000)) {
   try {
     if (typeof assertion !== 'string' || assertion.length > 16_384 || !time(now)) return false;
-    const { issuer, audience, ownerSubject, publicKeys } = config;
-    if (!text(issuer) || !text(audience) || !text(ownerSubject) || !(publicKeys instanceof Map)) return false;
+    const { issuer, audience, ownerSubject, ownerEmail, publicKeys } = config;
+    const pinned = Object.hasOwn(config, 'ownerSubject'), emailMode = Object.hasOwn(config, 'ownerEmail');
+    if (!text(issuer) || !text(audience) || !(publicKeys instanceof Map) ||
+        pinned === emailMode || !(pinned ? text(ownerSubject) : isAccessOwnerEmail(ownerEmail))) return false;
     const origin = new URL(issuer);
     if (origin.protocol !== 'https:' || origin.origin !== issuer) return false;
     const parts = assertion.split('.');
@@ -46,10 +51,15 @@ export function verifyAccessOwner(assertion, config, now = Math.floor(Date.now()
     if (!verify('sha256', Buffer.from(protectedHeader + '.' + claims, 'ascii'),
       { key, padding: constants.RSA_PKCS1_PADDING }, decode(signature))) return false;
 
-    const { iss, aud, sub, email, type, iat, nbf, exp } = decodeObject(claims);
-    return iss === issuer && Array.isArray(aud) && aud.every(text) && aud.includes(audience) &&
-      type === 'app' && text(email) && /^[^@]+@[^@]+$/.test(email) && sub === ownerSubject &&
-      time(iat) && time(nbf) && time(exp) && iat <= now && nbf <= now && now < exp;
+    const payload = decodeObject(claims);
+    const { iss, aud, sub, email, type, iat, nbf, exp } = payload;
+    if (!(iss === issuer && Array.isArray(aud) && aud.every(text) && aud.includes(audience) &&
+      type === 'app' && time(iat) && time(nbf) && time(exp) && iat <= now && nbf <= now && now < exp)) return false;
+    if (pinned) return text(email) && /^[^@]+@[^@]+$/.test(email) && sub === ownerSubject;
+    // Cloudflare's human app tokens carry an IdP-verified top-level email and
+    // nonempty user ID. Service tokens carry common_name and an empty subject.
+    return email === ownerEmail && text(sub) && !/[\p{Cc}\p{Cf}]/u.test(sub) &&
+      !Object.hasOwn(payload, 'common_name');
   } catch {
     return false;
   }
