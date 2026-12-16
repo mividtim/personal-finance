@@ -103,6 +103,26 @@ try {
   await commit.click()
   await wait(page,'#rehearsal-result','Already committed. No duplicate rows.')
   assert.equal(state(),committed)
+  // PER-90 preflight: this mounted fixture has no second period selector.
+  // Advancing only the balances does not advance the statement period/batch.
+  // First use a one-cent wrong opening against the independent close.
+  await page.getByLabel('Statement opening ($)').fill('2375.01')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Discrepancy: 1¢. Statement does not reconcile. Nothing saved.')
+  assert.equal(await commit.isDisabled(),true)
+  assert.equal(state(),committed)
+
+  // The next opening is the saved close. Even when the arithmetic matches
+  // the mounted rows, this is a contradictory replay, not a new period.
+  await page.getByLabel('Statement opening ($)').fill('2550.00')
+  await page.getByLabel('Statement closing ($)').fill('2725.00')
+  await preview.click()
+  await wait(page,'#rehearsal-result','Calculated closing: 272500¢. Discrepancy: 0¢. Ready to commit. Nothing saved.')
+  assert.equal(state(),committed)
+  await commit.click()
+  await wait(page,'#rehearsal-result','Commit not confirmed.')
+  assert.equal(state(),committed)
+  assert.equal(snapshot(),'1|3|1|255000|f')
   // Reload to populate the saved-close picker from the committed database state.
   await page.reload()
   await page.getByLabel('Saved statement close').selectOption('2034-03-01')
@@ -186,7 +206,8 @@ try {
   console.log(JSON.stringify({
     revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     node:process.version, chromium:browser.version(), postgres:db('SHOW server_version'),
-    closeCents:255000, mismatchRefusedWithoutWrites:true, importedRows:3, replayAddedRows:0,
+    wrongOpeningRefused:true, contradictoryMountedFixtureReplayRefused:true,
+    secondPeriodImported:false, closeCents:255000, mismatchRefusedWithoutWrites:true, importedRows:3, replayAddedRows:0,
     stagedCents:[-1234,567], stagedEndingBeforeCheckCents:254333, stagedLowBeforeCheckCents:253766,
     stagedEndingAndLowAfterMatchCents:241832, stagingWrote:false, stagingClearedOnRestart:true,
     expected:'2034-03-07', posted:'2034-03-06', endingAndLowCents:242499,
