@@ -280,7 +280,7 @@ try {
   assert.equal(await get(emailOwner),200)
   for (const claims of [{email:'nonowner@example.invalid'},{email:undefined},{email:'OWNER@example.invalid'},
     {aud:['different']},{iss:'https://different.example'},{type:'org'},{exp:now},{sub:undefined},
-    {sub:' '},{sub:'\\u0000'},{sub:'',email:undefined,nbf:undefined,common_name:'machine.access'},
+    {sub:' '},{sub:'\u0000'},{sub:'',email:undefined,nbf:undefined,common_name:'machine.access'},
     {common_name:'machine.access'}]) {
     const denied = token('synthetic-human','next',nextKeys,claims)
     privateCanaries.push(denied)
