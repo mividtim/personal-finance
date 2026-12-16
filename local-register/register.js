@@ -24,6 +24,7 @@ let rangeApplied = false
 function clearWorksheet() {
   if (!worksheetPanel) return
   worksheetButton.disabled = true
+  worksheetPanel.querySelector('h2').textContent = 'Fictional worksheet'
   worksheetStatus.textContent = ''
   worksheetRows.replaceChildren()
   worksheetTable.tBodies[0].replaceChildren()
@@ -153,7 +154,7 @@ async function refresh(compare = false) {
   if (selected || hasRange()) clearForecast('Checking statement close…')
   try {
     const query = new URLSearchParams(params)
-    if (compare) query.set('worksheet', 'paper-harbor')
+    if (compare) query.set('worksheet', 'auto')
     const response = await fetch('/register-state?' + query)
     if (hasRange() && response.status === 400) {
       clearForecast('Enter a valid statement close and a later end date, up to 366 projected days. No forecast shown.')
@@ -401,6 +402,7 @@ function projectEffects(opening, effects) {
   return {balance, minimum, running}
 }
 function renderWorksheet(worksheet, opening, saved, entries, effects) {
+  if (worksheet.name) worksheetPanel.querySelector('h2').textContent = 'Fictional ' + worksheet.name
   const prefix = 'Worksheet cutoff ' + worksheet.cutoff + ' · '
   if (worksheet.refusal) {
     worksheetStatus.textContent = prefix + worksheet.refusal

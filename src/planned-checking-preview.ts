@@ -1,9 +1,10 @@
 // @ts-expect-error Node runs the TypeScript sources directly; the no-emit CI command omits allowImportingTsExtensions.
 import { normalizeWorksheet } from './workbook-import.ts'
 
-const sheet = 'Paper Harbor Schedule'
-const checking = 'Paper Harbor Checking'
-const layout = 'paper-harbor-schedule-v1'
+const scopes = [
+  { layout: 'paper-harbor-schedule-v1', sheet: 'Paper Harbor Schedule', checking: 'Paper Harbor Checking' },
+  { layout: 'cedar-worksheet-v1', sheet: 'Cedar Worksheet', checking: 'Cedar Checking' }
+]
 type Entry = ReturnType<typeof normalizeWorksheet>['entries'][number]
 type Diagnostic = { row: number | null, field: string, message: string }
 type Reason = 'posted' | 'ambiguous' | 'completed-period'
@@ -21,18 +22,22 @@ function refusal(diagnostics: Diagnostic[]): Preview {
   return { ok: false, staged: [], diagnostics }
 }
 
-// One fictional worksheet layout. Row 1 is the header; pass rows 2+ in source
+// Known fictional worksheets share a layout. Row 1 is the header; pass rows 2+ in source
 // order: [ISO date, checking account, description, signed decimal, marker].
 // Markers are exact: planned, posted, ambiguous, or blank (ambiguous).
 export function previewPlannedChecking(exportScope: unknown, completedThrough: unknown): Preview {
   if (!validCutoff(completedThrough))
     return refusal([{ row: null, field: 'completedThrough', message: 'Supply a valid YYYY-MM-DD completed-through date.' }])
   if (typeof exportScope !== 'object' || exportScope === null ||
-      !('layout' in exportScope) || exportScope.layout !== layout ||
-      !('sheet' in exportScope) || exportScope.sheet !== sheet ||
+      !('layout' in exportScope) || typeof exportScope.layout !== 'string' ||
+      !('sheet' in exportScope) || typeof exportScope.sheet !== 'string' ||
       !('rows' in exportScope) || !Array.isArray(exportScope.rows))
     return refusal([{ row: null, field: 'scope', message: 'Use the Paper Harbor Schedule v1 fictional export, with an array of data rows.' }])
 
+  const scope = scopes.find(scope => scope.layout === exportScope.layout && scope.sheet === exportScope.sheet)
+  if (!scope)
+    return refusal([{ row: null, field: 'scope', message: 'Use the Paper Harbor Schedule v1 fictional export, with an array of data rows.' }])
+  const { sheet, checking } = scope
   const diagnostics: Diagnostic[] = []
   const markers = new Map<number, string>()
   const registerRows = Array.from(exportScope.rows, (row: unknown, index) => {
@@ -48,7 +53,7 @@ export function previewPlannedChecking(exportScope: unknown, completedThrough: u
   const fixes: Record<string, string> = {
     columns: 'Provide five text cells: date, account, description, signed amount, marker.',
     date: 'Use a valid YYYY-MM-DD payment date.',
-    account: 'Use the fictional Paper Harbor Checking account.',
+    account: 'Use the fictional ' + checking + ' account.',
     description: 'Supply a nonblank description.',
     amount: 'Use a signed decimal amount with at most two fractional digits.'
   }
