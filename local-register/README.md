@@ -94,3 +94,34 @@ the existing host and write-origin guards still apply. The hosted
 memory and injects synthetic assertions locally. It does not configure or
 contact a gateway and is not evidence of live authentication, trusted key
 discovery/rotation, or production readiness.
+
+### Synthetic deploy-candidate launcher
+
+Use `node local-register/candidate.mjs` only with a freshly populated disposable
+synthetic database. This is an edit-only slice: the one fictional account and
+2034 horizon are fixed; no new-entry creation or statement import is mounted.
+
+Set `SCHEDULE_CANDIDATE_MODE=synthetic`, `SCHEDULE_GATEWAY_OWNER=1` and the
+same synthetic public-key configuration as above. Set each of
+`SCHEDULE_CANDIDATE_DB_HOST` (127.0.0.1), `SCHEDULE_CANDIDATE_DB_PORT`,
+`SCHEDULE_CANDIDATE_DB_NAME` (easywind_synthetic),
+`SCHEDULE_CANDIDATE_DB_USER` (easywind_candidate_ prefix), and
+`SCHEDULE_CANDIDATE_DB_PASSWORD` (inject the dedicated test secret; no
+fixture fallback). PostgreSQL must require password auth, and use a separate
+database owner and restricted account/horizon grants as exercised in CI.
+The app preflights connectivity, non-admin identity and register read before
+listening. Leave fixture DB and statement-import settings unset.
+
+Set `SCHEDULE_CANDIDATE_LOCAL_HOST` to the exact loopback Host header
+the test proxy forwards, including its port if forwarded.
+`SCHEDULE_CANDIDATE_WRITE_ORIGIN` is independently required and is the exact
+public HTTPS browser origin, without a path or trailing slash. Forward the
+browser Origin unchanged; neither forwarded identity nor forwarded host/origin
+headers substitute for the signed assertion or these configured values.
+The app always binds to loopback, independently of that HTTPS origin.
+
+CI uses generated test credentials/keys and a disposable local TLS adapter,
+not live Access. Pending: operator-approved provisioning and rotation of
+trusted Access keys, scoped database grants and logging/secret review,
+a supported service supervisor, database recovery/restart ownership, and
+verified live routing/authentication. No real data or deployment is approved.
