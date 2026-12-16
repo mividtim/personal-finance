@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {release} from 'node:os'
 import {checkForecastSnapshots} from './forecast-snapshot-browser.mjs'
 import {checkSyncReplay} from './sync-replay-browser.mjs'
+import {checkPayrollSample} from './payroll-sample-browser.mjs'
 const browser = await chromium.launch()
 try {
   const page = await browser.newPage()
@@ -294,6 +295,7 @@ try {
       process.platform, release(), process.version, 'Chromium', browser.version(), 'npm run verify', page.url())
   }
   await checkSyncReplay(browser)
+  await checkPayrollSample(browser)
 } finally { await browser.close() }
 
 if (process.env.GITHUB_ACTIONS === 'true') await import('./webmcp-browser.mjs')
