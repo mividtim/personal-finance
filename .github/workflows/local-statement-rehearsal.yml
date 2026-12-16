@@ -46,4 +46,5 @@ jobs:
       - name: Rehearse candidate HTTPS read, edit and retry-safe create as a dedicated role
         env:
           SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          CANDIDATE_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node tests/candidate-browser.mjs
