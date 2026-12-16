@@ -1,0 +1,13 @@
+name: monthly checking PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  monthly-checking:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify private monthly recurrence on disposable PostgreSQL
+        run: bash tests/monthly-checking-postgres.sh
