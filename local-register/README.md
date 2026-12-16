@@ -284,3 +284,17 @@ comparison, not a revision token: it cannot detect two transitions returning
 to the original state, and does not coordinate with callers writing directly
 to the domain outside the fixture route. The fresh view is a database snapshot,
 not a guarantee that another tab cannot make a later change.
+
+### Temporary candidate owner diagnostics
+
+Off by default. For a separately approved fictional-candidate diagnostic
+session only, start the existing candidate process with
+`SCHEDULE_OWNER_DIAGNOSTICS=1` **only** if its existing stderr is
+operator-private and is not forwarded to any new destination. Remove the
+setting and restart after the session; even if left set, each process emits at
+most one line per stage in its first five minutes from initialization. A
+restart with the setting still enabled opens another window. Stages describe
+app-observed failures, not Cloudflare edge denials, and do not establish who
+sent a request. An earlier denial can consume a stage's slot. Do not change
+Access policy, identity mapping, or trust provisioning on that basis. HTTP
+responses and authorization rules remain unchanged.

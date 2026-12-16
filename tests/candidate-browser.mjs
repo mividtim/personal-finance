@@ -195,8 +195,56 @@ try {
   assert.equal(await write({},'GET','/saved-statement-closes'),404)
   assert.equal(await write({},'PUT','/scheduled',{...body,id:'outside-horizon'}),404)
   assert.equal(current(),'-125')
+  // Exercise both diagnostic settings against the same disposable candidate.
+  const bogus = 'opaque-request-canary-518a83'
+  const queryCanary = 'query-canary-620ad2'
+  const agentCanary = 'agent-canary-a94996'
+  const forwardedCanary = 'forwarded-canary@example.invalid'
+  privateCanaries.push(bogus, queryCanary, agentCanary, forwardedCanary, cfg.issuer, 'owner@example.invalid')
+  const summary = () => output.split('\n').filter(line => line.startsWith('Candidate owner denial: '))
   browser = await chromium.launch({args:['--no-proxy-server',
     '--host-resolver-rules=MAP candidate.example.test 127.0.0.1']})
+  const verifyDenials = async () => {
+    const get = async (assertion, status) => {
+      const response = await new Promise((resolve,reject) => {
+        const req = request(target+'/?tag='+queryCanary,{headers:{
+          Host:localHost, 'User-Agent':agentCanary, 'Cf-Access-Authenticated-User-Email':forwardedCanary,
+          ...(assertion === undefined ? {} : {[header]:assertion})}},res => {
+          let body = ''
+          res.setEncoding('utf8').on('data',chunk => { body += chunk })
+          res.on('end',() => resolve({status:res.statusCode,body}))
+        })
+        req.on('error',reject)
+        req.end()
+      })
+      assert.equal(response.status,status)
+      if (status === 403) assert.deepEqual(JSON.parse(response.body),{error:'Owner authorization required.'})
+    }
+    await get(undefined,403)
+    await get(bogus,403)
+    await get(other,403)
+    await get(owner,200)
+    install('{fixture trust bundle unavailable')
+    try { await get(owner,403) } finally { install(initial) }
+    await get(owner,200)
+    const page = await browser.newPage({ignoreHTTPSErrors:true})
+    try { assert.equal((await page.goto(origin)).status(),200) } finally { await page.close() }
+  }
+  await verifyDenials()
+  await stop()
+  assert.deepEqual(summary(),[])
+  await start({SCHEDULE_OWNER_DIAGNOSTICS:'1'})
+  await verifyDenials()
+  await verifyDenials()
+  await stop()
+  assert.deepEqual(summary(),[
+    'Candidate owner denial: assertion cardinality.',
+    'Candidate owner denial: assertion verification.',
+    'Candidate owner denial: owner mismatch.',
+    'Candidate owner denial: trust unavailable.'
+  ])
+  console.log('Candidate owner diagnostics: default silent; enabled exactly one line per stage over two repetitions; identical owner and generic denial responses.')
+  await start()
   const open = async () => {
     const page = await browser.newPage({ignoreHTTPSErrors:true})
     assert.equal((await page.goto(origin)).status(),200)

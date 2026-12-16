@@ -52,3 +52,4 @@ jobs:
           fi
           echo 'Verified candidate HTTPS edit and create, refusal without mutation, logging drift, replay/conflict, and direct-role denials.'
           echo 'Verified generic PostgreSQL and application diagnostics and absence of payload/auth canaries in captured output.'
+          echo 'Verified unchanged candidate owner Chromium access and generic HTTP 403; default silent; enabled one line for each of four stages on repeated denials.'
