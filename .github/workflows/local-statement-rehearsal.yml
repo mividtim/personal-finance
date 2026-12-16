@@ -39,3 +39,7 @@ jobs:
           SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
           REHEARSAL_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node tests/statement-rehearsal-browser.mjs
+      - name: Enforce synthetic signed owner access in Chromium
+        env:
+          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: node tests/gateway-owner-browser.mjs

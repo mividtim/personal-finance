@@ -77,3 +77,20 @@ The disposable full-role import session suppresses SQL and error-value logging
 for the commit connection only. This setting never applies to the regular
 register or the restricted restore. Hosted tests inspect database logs without
 printing them and fail if a fixture transaction or balance canary appears.
+
+### Synthetic signed owner rehearsal
+
+The fixture server remains bound to loopback. Leave both `SCHEDULE_GATEWAY_OWNER`
+and `SCHEDULE_GATEWAY_CONFIG` unset for its normal fictional fixture mode. For
+this opt-in test, set `SCHEDULE_GATEWAY_OWNER=1` and provide local JSON with
+`issuer` (exact HTTPS origin), `audience`, `ownerSubject`, `kid`, and
+`pem` (generated RSA public key, SPKI format, at least 2048 bits). Missing or
+invalid configuration prevents startup. Do not supply credentials or private keys.
+
+The server requires exactly one `Cf-Access-Jwt-Assertion` header before serving
+any route, including HTML and scripts. Bare forwarded identity is not accepted;
+the existing host and write-origin guards still apply. The hosted
+`tests/gateway-owner-browser.mjs` rehearsal generates its keys privately in
+memory and injects synthetic assertions locally. It does not configure or
+contact a gateway and is not evidence of live authentication, trusted key
+discovery/rotation, or production readiness.
