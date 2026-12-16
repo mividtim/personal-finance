@@ -43,3 +43,7 @@ jobs:
         env:
           SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
         run: node tests/gateway-owner-browser.mjs
+      - name: Rehearse candidate HTTPS read and edit as a dedicated role
+        env:
+          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: node tests/candidate-browser.mjs

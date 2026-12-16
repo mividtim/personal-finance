@@ -1,4 +1,5 @@
 const form = document.querySelector('#entry')
+const editOnly = form.hasAttribute('data-edit-only')
 const save = document.querySelector('#save')
 const cancel = document.querySelector('#cancel')
 const statusLine = document.querySelector('#status')
@@ -43,7 +44,7 @@ function lockPending() {
   }
 }
 try {
-  pending = JSON.parse(sessionStorage.getItem(pendingKey))
+  pending = editOnly ? null : JSON.parse(sessionStorage.getItem(pendingKey))
   if (pending) {
     for (const name of ['date', 'position', 'description']) form.elements[name].value = pending[name]
     form.elements.amount.value = formatExactUsdCents(pending.delta).replace(/[$,]/g, '')
@@ -53,6 +54,7 @@ try {
   statusLine.textContent = 'Cannot recover a pending save in this tab. No new entry will be sent without retry storage.'
 }
 function reset() {
+  if (editOnly) form.hidden = true
   editing = null
   form.reset()
   cancel.hidden = true
@@ -143,6 +145,7 @@ async function refresh() {
         cancel.hidden = false
         save.textContent = 'Save changes'
         statusLine.textContent = ''
+        if (editOnly) form.hidden = false
         form.elements.date.focus()
       }
       const action = row.insertCell()
@@ -178,7 +181,7 @@ async function refresh() {
 
 form.onsubmit = async event => {
   event.preventDefault()
-  if (save.disabled) return
+  if (save.disabled || (editOnly && !editing)) return
   let data = pending
   if (!data) {
     data = Object.fromEntries(new FormData(form))

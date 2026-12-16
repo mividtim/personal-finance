@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
+import { candidateConfig } from './candidate-config.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
 
 const exec = promisify(execFile)
@@ -31,8 +32,12 @@ function ownerConfig(env) {
     throw new Error('Invalid synthetic gateway owner configuration.')
   }
 }
+const candidate = candidateConfig(process.env)
 const owner = ownerConfig(process.env)
+if (candidate && !owner) throw new Error('Candidate requires signed owner authorization.')
 const account = 'fictional-checking'
+const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
+  database:'easywind_synthetic', password:'disposable-ci-only'}
 const origin = () => 'http://127.0.0.1:' + server.address().port
 const assets = new Map([
   ['/', ['register.html', 'text/html']],
@@ -51,11 +56,12 @@ const rehearsalLogOptions = [
   'log_parameter_max_length=0', 'log_parameter_max_length_on_error=0'
 ].map(option => '-c ' + option).join(' ')
 async function sql(query, params = {}, privateRehearsal = false) {
-  const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1',
-    '-p', dbPort, '-U', 'postgres', '-d', 'easywind_synthetic', '-f', '-']
+  const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', db.host,
+    '-p', db.port, '-U', db.user, '-d', db.database, '-f', '-']
   for (const [key, value] of Object.entries({account, ...params})) args.push('-v', key + '=' + value)
   const result = exec('psql', args, {
-    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: 'disposable-ci-only',
+    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: db.password,
+      ...(candidate ? {PGCONNECT_TIMEOUT:'3', PGOPTIONS:'-c search_path=pg_catalog,public'} : {}),
       ...(privateRehearsal ? {PGOPTIONS:rehearsalLogOptions} : {})}
   })
   result.child.stdin.on('error', () => {})
@@ -67,9 +73,9 @@ const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   'description', description, 'delta', delta::text)
   ORDER BY effective, position, id COLLATE "C"), '[]'::json)
   FROM read_scheduled_entries(:'account')`
-const read = () => sql(entryQuery + ';')
+const read = () => sql(entryQuery + (candidate ? " WHERE effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31'" : '') + ';')
 const readRegister = statement => sql(`SELECT json_build_object(
-  'entries', (${entryQuery} WHERE effective <= DATE '2034-12-31'),
+  'entries', (${entryQuery} WHERE effective <= DATE '2034-12-31' ${candidate ? "AND effective >= DATE '2034-01-01'" : ''}),
   'checks', (SELECT coalesce(json_agg(json_build_object(
     'id', check_id, 'assumed', to_char(assumed_on, 'YYYY-MM-DD'),
     'posted', to_char(posted_on, 'YYYY-MM-DD'), 'source', posting_key,
@@ -117,7 +123,7 @@ const server = createServer(async (req, res) => {
     res.end(type === 'application/json' ? JSON.stringify(value) : value)
   }
   try {
-    if ('http://' + req.headers.host !== origin()) return send(403, {error:'Use the loopback URL.'})
+    if (req.headersDistinct.host?.length !== 1 || req.headers.host !== (candidate?.localHost ?? new URL(origin()).host)) return send(403, {error:'Use the loopback URL.'})
     if (owner) {
       // Node keeps every field separately here; require exactly one assertion.
       const assertions = req.headersDistinct['cf-access-jwt-assertion']
@@ -126,9 +132,16 @@ const server = createServer(async (req, res) => {
       }
     }
     const assetPath = req.url.startsWith('/?') ? '/' : req.url
-    if (req.method === 'GET' && assets.has(assetPath)) {
+    if (req.method === 'GET' && assets.has(assetPath) && !(candidate && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
-      return send(200, await readFile(new URL(file, import.meta.url)), mime + '; charset=utf-8')
+      let content = await readFile(new URL(file, import.meta.url), 'utf8')
+      if (candidate && assetPath === '/') {
+        content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
+          .replace('<script src="/statement-rehearsal.js"></script>', '')
+          .replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
+          .replace('Local PostgreSQL test only.', 'Synthetic signed-owner edit-only rehearsal.')
+      }
+      return send(200, content, mime + '; charset=utf-8')
     }
     if ((req.url === '/register-state' || req.url.startsWith('/register-state?')) && req.method === 'GET') {
       const requested = new URL(req.url, origin()).searchParams.get('statement') ?? ''
@@ -136,17 +149,21 @@ const server = createServer(async (req, res) => {
       return send(200, JSON.parse(await readRegister(statement)))
     }
     if (['/statement-rehearsal', '/statement-rehearsal/preview', '/statement-rehearsal/commit'].includes(req.url)) {
+      if (candidate) return send(404, {error:'Not found.'})
       return await rehearsal(req, send, sql, body, origin(), account)
     }
     if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
     if (req.method === 'GET') return send(200, JSON.parse(await read()))
-    if (!['POST', 'PUT'].includes(req.method)) return send(405, {error:'Method not allowed.'})
-    if (req.headers.origin !== origin() || req.headers['content-type'] !== 'application/json') {
+    if (!(candidate ? ['PUT'] : ['POST', 'PUT']).includes(req.method)) return send(405, {error:'Method not allowed.'})
+    if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== (candidate?.writeOrigin ?? origin()) || req.headers['content-type'] !== 'application/json') {
       return send(403, {error:'Use the local register to save.'})
     }
     const edit = req.method === 'PUT'
     const data = await body(req)
     if (!valid(data, edit)) return send(400, {error:'Invalid scheduled entry.'})
+    if (candidate && !JSON.parse(await read()).some(entry => entry.id === data.id)) {
+      return send(404, {error:'Candidate entry not found.'})
+    }
     const operation = edit ? 'edit_scheduled_entry' : 'submit_scheduled_create'
     const result = await sql(
       "SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');", data)
@@ -158,4 +175,20 @@ const server = createServer(async (req, res) => {
     return send(503, {error:'Database operation could not be confirmed.'})
   }
 })
+if (candidate) {
+  try {
+    const allowed = await sql(`SELECT r.rolcanlogin AND NOT
+      (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+      AND current_user = session_user
+      AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+      AND NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = current_database() AND datdba = r.oid)
+      AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relowner = r.oid)
+      AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
+      FROM pg_roles AS r WHERE rolname = current_user;`)
+    if (allowed.trim() !== 't') throw new Error()
+    await readRegister('')
+  } catch {
+    throw new Error('Candidate database connection or role rejected.')
+  }
+}
 server.listen(port, '127.0.0.1', () => console.log(origin()))
