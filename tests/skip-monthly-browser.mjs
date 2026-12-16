@@ -57,6 +57,9 @@ try {
   console.log(JSON.stringify({revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     os: process.platform, node:process.version, chromium:browser.version()}))
   const origin = await start('1')
+  // Move the synthetic manual lookalike to the exact month being skipped.
+  // Restore the shared fixture before the following workflow step.
+  sql("UPDATE scheduled_entries SET effective='2034-02-28' WHERE account='fictional-checking' AND id='monthly-bill'")
   const baseline = unchanged()
   await page.goto(origin)
   await wait('#opening-status','Fictional sample opening')
@@ -68,7 +71,10 @@ try {
   assert.deepEqual(originalRows.map(row => row[1]),['2034-01-31','2034-02-28','2034-03-31'])
   const manual = page.locator('tr[data-source-id]').filter({has:page.getByRole('button',{name:/^Edit /})})
   const manualKeys = await manual.evaluateAll(rows => rows.map(row => row.dataset.sourceId))
-  assert.ok(manualKeys.includes(JSON.stringify(['manual-scheduled','monthly-bill'])))
+  const manualKey = JSON.stringify(['manual-scheduled','monthly-bill'])
+  assert.ok(manualKeys.includes(manualKey))
+  const manualFeb = page.locator('tr[data-source-id]').filter({has:page.getByRole('button',{name:'Edit Monthly debit: monthly-bill',exact:true})})
+  assert.equal(await manualFeb.locator('td').first().textContent(),'2034-02-28')
 
   stage = 'refusals then lost response after durable skip'
   assert.equal(await put(page, {...payload,id:[id[0],'other-account',...id.slice(2)]}),400)
@@ -88,6 +94,7 @@ try {
   assert.equal(writes,1)
   await page.unroute('**' + path)
   assert.equal(await feb(page).locator('td:nth-child(5)').textContent(),'—')
+  assert.equal(await manualFeb.locator('td:nth-child(5)').textContent(),expected(100000n - 2301n - 2n*cents))
   assert.ok(await feb(page).getByRole('button',{name:/^Restore month/}).isVisible())
   assert.deepEqual(await monthlyRows.evaluateAll(rows => rows.map(row =>
     [row.dataset.sourceId,row.cells[0].textContent,row.cells[3].textContent])),originalRows)
@@ -129,6 +136,7 @@ try {
   console.error('Monthly skip Chromium verification failed: ' + stage)
   process.exitCode = 1
 } finally {
+  sql("UPDATE scheduled_entries SET effective='2034-01-31' WHERE account='fictional-checking' AND id='monthly-bill'")
   await browser.close()
   for (const app of apps) app.kill()
 }
