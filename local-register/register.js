@@ -6,6 +6,26 @@ const table = document.querySelector('#entries')
 const summary = document.querySelector('#forecast')
 const opening = 100000
 let editing = null
+const pendingKey = 'scheduled-create:fictional-checking'
+let pending = null
+const fields = Array.from(form.querySelectorAll('input'))
+function lockPending() {
+  for (const field of fields) field.disabled = !!pending
+  if (pending) {
+    save.textContent = 'Retry same save'
+    statusLine.textContent = 'Save not confirmed. Retry the same save before entering another entry.'
+  }
+}
+try {
+  pending = JSON.parse(sessionStorage.getItem(pendingKey))
+  if (pending) {
+    for (const name of ['date', 'position', 'description']) form.elements[name].value = pending[name]
+    form.elements.amount.value = formatExactUsdCents(pending.delta).replace(/[$,]/g, '')
+    lockPending()
+  }
+} catch {
+  statusLine.textContent = 'Cannot recover a pending save in this tab. No new entry will be sent without retry storage.'
+}
 function reset() {
   editing = null
   form.reset()
@@ -33,7 +53,7 @@ async function refresh() {
     edit.textContent = 'Edit'
     edit.setAttribute('aria-label', 'Edit ' + entry.description)
     edit.onclick = () => {
-      if (save.disabled) return
+      if (save.disabled || pending) return
       editing = entry.id
       form.elements.date.value = entry.date
       form.elements.position.value = entry.position
@@ -56,19 +76,65 @@ async function refresh() {
 
 form.onsubmit = async event => {
   event.preventDefault()
-  const data = Object.fromEntries(new FormData(form))
-  const [whole, fraction = ''] = data.amount.replace(/^-/, '').split('.')
-  data.delta = (data.amount.startsWith('-') ? '-' : '') + (BigInt(whole) * 100n + BigInt(fraction.padEnd(2,'0')))
-  delete data.amount
-  if (editing) data.id = editing
+  if (save.disabled) return
+  let data = pending
+  if (!data) {
+    data = Object.fromEntries(new FormData(form))
+    const [whole, fraction = ''] = data.amount.replace(/^-/, '').split('.')
+    data.delta = ((data.amount.startsWith('-') ? -1n : 1n) *
+      (BigInt(whole) * 100n + BigInt(fraction.padEnd(2,'0')))).toString()
+    delete data.amount
+    if (editing) data.id = editing
+    else {
+      try {
+        data.id = crypto.randomUUID()
+        sessionStorage.setItem(pendingKey, JSON.stringify(data))
+      } catch {
+        statusLine.textContent = 'Cannot keep a retry in this tab. No entry was sent.'
+        return
+      }
+      pending = data
+      lockPending()
+    }
+  }
   save.disabled = cancel.disabled = true
   statusLine.textContent = 'Saving…'
   try {
     const response = await fetch('/scheduled', {method: editing ? 'PUT' : 'POST',
       headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)})
+    if (pending && response.status === 400 &&
+        (await response.json()).error === 'Invalid scheduled entry.') {
+      sessionStorage.removeItem(pendingKey)
+      pending = null
+      lockPending()
+      save.textContent = 'Save new entry'
+      statusLine.textContent = 'Entry was not saved. Check the date, description, amount, and order.'
+      save.disabled = cancel.disabled = false
+      return
+    }
+    if (pending && response.status === 409 &&
+        (await response.json()).error === 'Create ID already used for a different entry.') {
+      sessionStorage.removeItem(pendingKey)
+      pending = null
+      lockPending()
+      reset()
+      statusLine.textContent = 'Create ID conflicted with an existing entry. This save did not change it.'
+      save.disabled = cancel.disabled = false
+      return
+    }
     if (!response.ok) throw new Error('Save failed')
+    if (pending) {
+      const {entry} = await response.json()
+      if (!entry || entry.id !== pending.id || entry.date !== pending.date ||
+          entry.description !== pending.description || entry.delta !== pending.delta ||
+          entry.position !== BigInt(pending.position).toString()) throw new Error('Unconfirmed receipt')
+      sessionStorage.removeItem(pendingKey)
+      pending = null
+      lockPending()
+    }
   } catch {
-    statusLine.textContent = 'Save not confirmed. Showing the last loaded entries; reopen the register to check.'
+    if (pending) lockPending()
+    else statusLine.textContent = 'Save not confirmed. Showing the last loaded entries; reopen the register to check.'
     save.disabled = cancel.disabled = false
     return
   }

@@ -20,8 +20,9 @@ uploaded or printed. Logs give only stage verdicts; a failed preflight, command
 or assertion stops the rehearsal. Do not bypass a failed guard or reuse the
 target; fix the failure and run the workflow again with fresh fixtures.
 
-The comparison checks counts, the approved close and checkpoint, account-scoped
-schedule values/order and the full forecast output generated from those
+The source applies reviewed migrations db/001 through db/004. The comparison
+checks counts, the approved close and checkpoint, account-scoped schedule
+values/order, a create receipt replay after an edit, and the full forecast output generated from those
 persisted inputs by the existing checking projector. It also checks the source
 fixture afterward. This is not a boot of a restored application service, a
 production disaster recovery test, or approval to rehearse on any live host.

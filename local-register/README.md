@@ -14,7 +14,7 @@ Postgres role `postgres` and test password `disposable-ci-only`. Install the
 export SCHEDULE_DB_PORT=5432  # change to match the disposable instance
 PGPASSWORD=disposable-ci-only psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 \
   -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
-  -f db/001.sql -f db/002-scheduled-entries.sql -f local-register/fixtures.sql
+  -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f local-register/fixtures.sql
 node local-register/server.mjs
 ```
 
@@ -23,6 +23,12 @@ paycheck using a positive amount; use Edit to change it. Same-day order
 breaks ties before the stable entry ID. Restart only the Node process and
 open the printed URL again to confirm persistence. Do not rerun fixtures
 against the same database: they are intended for an empty instance.
+
+If a new save cannot be confirmed, choose **Retry same save**. The same tab
+keeps the fictional draft and create ID across reloads on the same loopback URL.
+If the tab is closed or the URL changes, inspect the saved entries before
+submitting the draft again. A retry returns the original create receipt even if
+the saved entry was subsequently edited, and never writes a second entry.
 
 The dedicated Chromium workflow uses an isolated real PostgreSQL container.
 For the automated check locally, initialize a separate fresh database as

@@ -59,7 +59,10 @@ function snapshot(container, database) {
     SELECT json_build_object(
       'counts', ARRAY[(SELECT count(*) FROM accounts), (SELECT count(*) FROM checkpoints),
         (SELECT count(*) FROM statement_close_provenance), (SELECT count(*) FROM scheduled_entries),
-        (SELECT count(*) FROM workbook_entries), (SELECT count(*) FROM transfers)],
+        (SELECT count(*) FROM workbook_entries), (SELECT count(*) FROM transfers),
+        (SELECT count(*) FROM scheduled_create_receipts)],
+      'receipt', (SELECT original FROM scheduled_create_receipts
+        WHERE account='rehearsal-checking' AND id='c'),
       'close', (SELECT json_build_array(period_start,period_end,source,source_object,
         version,approved_balance::text,needs_review) FROM read_statement_closes('rehearsal-checking')),
       'checkpoint', (SELECT json_build_array(balance::text,needs_review) FROM checkpoints
@@ -102,7 +105,8 @@ try {
   console.log('PASS: separate PostgreSQL 16.10 clusters; source and non-fixture targets rejected.');
 
   stage = 'source migrations and fictional seed';
-  for (const file of ['db/001.sql', 'db/002-scheduled-entries.sql', 'db/004-statement-close.sql']) {
+  for (const file of ['db/001.sql', 'db/002-scheduled-entries.sql',
+    'db/003-scheduled-create-receipts.sql', 'db/004-statement-close.sql']) {
     sql(source, sourceDb, readFileSync(file, 'utf8'));
   }
   requireTrue(sql(source, sourceDb, `
@@ -113,14 +117,16 @@ try {
     SELECT approve_statement_close('rehearsal-checking', '2034-03-01', '2034-03-31',
       'invented', 'march', 20251);`) === 'accepted');
   sql(source, sourceDb, `
-    SELECT create_scheduled_entry('rehearsal-checking','c','2034-04-03',2,'Fixture credit',4000);
+    SELECT submit_scheduled_create('rehearsal-checking','c','2034-04-03',2,'Fixture credit',4500);
+    SELECT edit_scheduled_entry('rehearsal-checking','c','2034-04-03',2,'Fixture credit',4000);
     SELECT create_scheduled_entry('rehearsal-checking','late','2034-04-20',0,'Outside horizon',-10000);
     SELECT create_scheduled_entry('rehearsal-checking','a','2034-04-03',2,'Fixture debit',-7201);
     SELECT create_scheduled_entry('rehearsal-checking','z','2034-04-03',1,'Fixture fee',-100);
     SELECT create_scheduled_entry('rehearsal-other','a','2034-04-01',0,'Other fixture',-1900);`);
   const before = snapshot(source, sourceDb);
   requireTrue(isDeepStrictEqual(before, {
-    counts: [2, 2, 1, 5, 1, 0],
+    counts: [2, 2, 1, 5, 1, 0, 1],
+    receipt: { id: 'c', date: '2034-04-03', position: '2', description: 'Fixture credit', delta: '4500' },
     close: ['2034-03-01','2034-03-31','invented','march',1,'20251',false],
     checkpoint: ['20251',false],
     schedule: [
@@ -169,8 +175,12 @@ try {
   const after = snapshot(target, targetDb);
   requireTrue(isDeepStrictEqual(before, after));
   requireTrue(isDeepStrictEqual(expected, forecast(after)));
+  const replay = JSON.parse(sql(target, targetDb, `
+    SELECT submit_scheduled_create('rehearsal-checking','c','2034-04-03',2,'Fixture credit',4500);`));
+  requireTrue(isDeepStrictEqual(replay, { entry: after.receipt }));
+  requireTrue(isDeepStrictEqual(after, snapshot(target, targetDb)));
   requireTrue(isDeepStrictEqual(before, snapshot(source, sourceDb)));
-  console.log('PASS: row counts, approved checkpoint, schedule values/order and forecast match; source unchanged.');
+  console.log('PASS: row counts, approved checkpoint, schedule values/order, receipt replay and forecast match; source unchanged.');
 } catch {
   console.error('Fictional restore rehearsal stopped at: ' + stage);
   process.exitCode = 1;
