@@ -337,7 +337,6 @@ const server = createServer(async (req, res) => {
       const join = `FROM check_intent i JOIN check_observation o
         ON o.account = i.account AND o.delta = i.delta AND o.posted_on >= i.issued_on
         WHERE i.account = :'account' AND i.check_id = :'id'
-          AND o.posted_on BETWEEN DATE '2034-01-01' AND DATE '2034-12-31'
           AND length(o.workbook) BETWEEN 1 AND 120 AND length(o.sheet) BETWEEN 1 AND 120
           AND o.workbook !~ '[[:cntrl:]]' AND o.sheet !~ '[[:cntrl:]]' AND o.source_row > 0`
       if (req.method === 'GET') {

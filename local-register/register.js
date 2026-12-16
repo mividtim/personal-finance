@@ -279,6 +279,13 @@ async function refresh(compare = false) {
         }
         action.append(track)
       }
+      if (checkIntentRehearsal && selected && valid && !entry.cancelled &&
+          ['outstanding','assumption-needs-review'].includes(check?.state)) {
+        const reviewMatch = document.createElement('button')
+        reviewMatch.textContent = 'Review posted match: ' + entry.description
+        reviewMatch.onclick = () => reviewPostedMatch(entry.id, reviewMatch)
+        action.append(reviewMatch)
+      }
       return row
     })
     table.replaceChildren(...rows)
@@ -512,3 +519,70 @@ form.onsubmit = async event => {
   }
 }
 refresh().catch(() => clearForecast('Could not load the register. Apply opening again to retry.'))
+
+async function reviewPostedMatch(id, button) {
+  if (save.disabled || pending || editing || changingRehearsal) return
+  button.disabled = true
+  try {
+    const response = await fetch('/scheduled/check-match?' + new URLSearchParams({id}))
+    if (!response.ok) throw new Error()
+    const {choices, overflow} = await response.json()
+    if (!button.isConnected) return
+    if (!choices.length) {
+      statusLine.textContent = overflow ? 'Too many eligible postings. Nothing was matched.' : 'No eligible posted matches.'
+      return
+    }
+    const picker = document.createElement('form')
+    const guidance = document.createElement('p')
+    guidance.textContent = choices.length > 1 ?
+      'Multiple eligible postings. Verify the source identity; nothing was selected.' :
+      'Verify the posted source identity before confirming.'
+    const selection = document.createElement('select')
+    selection.setAttribute('aria-label', 'Existing posted transaction')
+    selection.required = true
+    selection.add(new Option('Choose a posting', ''))
+    choices.forEach(({workbook, sheet, row, date, cents}, index) => {
+      selection.add(new Option([date, formatExactUsdCents(cents), workbook, sheet, 'row ' + row].join(' / '), String(index)))
+    })
+    const submit = document.createElement('button')
+    submit.textContent = 'Confirm posted match'
+    const dismiss = document.createElement('button')
+    dismiss.type = 'button'
+    dismiss.textContent = 'Dismiss'
+    dismiss.onclick = () => { picker.replaceWith(button); button.focus() }
+    picker.append(guidance, selection, submit, dismiss)
+    picker.onsubmit = async event => {
+      event.preventDefault()
+      if (!picker.isConnected || !selection.value || save.disabled || pending || editing || changingRehearsal) return
+      const {workbook, sheet, row} = choices[Number(selection.value)]
+      changingRehearsal = true
+      submit.disabled = dismiss.disabled = selection.disabled = true
+      let confirmed = false
+      try {
+        const result = await fetch('/scheduled/check-match', {method:'PUT',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({id, workbook, sheet, row})})
+        if (result.ok) confirmed = ['accepted','replayed'].includes((await result.json()).result)
+      } catch { /* Response may have been lost after commit. */ }
+      try {
+        await refresh()
+      } catch {
+        clearForecast('Register could not be refreshed. Reload before retrying.')
+        confirmed = false
+      } finally {
+        changingRehearsal = false
+        statusLine.textContent = confirmed ? 'Posted match confirmed.' :
+          'Match not confirmed. Review the register before retrying.'
+        if (picker.isConnected) {
+          picker.replaceWith(button)
+          button.focus()
+        }
+      }
+    }
+    button.replaceWith(picker)
+    selection.focus()
+  } catch {
+    statusLine.textContent = 'Posted matches could not be loaded.'
+  } finally {
+    button.disabled = false
+  }
+}

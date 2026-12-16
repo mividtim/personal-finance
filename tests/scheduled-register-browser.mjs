@@ -291,7 +291,58 @@ try {
   await details(fresh).filter({hasText:'Needs review: unmatched check posting · Posted 2034-07-02'}).waitFor()
   assert.match(await fresh.locator('#forecast').textContent(), /^Projection withheld/)
   assert.ok((await balances(fresh).allTextContents()).every(v => v === '—'))
+  if (process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1') {
+    psql(`
+      INSERT INTO workbook_entries VALUES
+        ('check-cutoff-browser','checks',4,'fictional-checking','2035-12-31','Another viable posting',-12500),
+        ('check-cutoff-browser','checks',5,'fictional-checking','2035-12-31','Different cents',-12501),
+        ('check-cutoff-browser','checks',6,'other-checking','2034-07-02','Other account',-12500),
+        ('check-cutoff-browser','checks',7,'fictional-checking','2034-06-28','Before issuance',-12500);
+      SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',4);
+      SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',5);
+      SELECT record_check_observation('other-checking','check-cutoff-browser','checks',6);
+      SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',7);
+    `)
+    const history = () => psql(`SELECT md5(jsonb_build_array(
+      (SELECT jsonb_agg(to_jsonb(w) ORDER BY to_jsonb(w)) FROM workbook_entries w),
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY to_jsonb(c)) FROM checkpoints c),
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY to_jsonb(e)) FROM scheduled_entries e),
+      (SELECT jsonb_agg(to_jsonb(i) ORDER BY to_jsonb(i)) FROM check_intent i),
+      (SELECT jsonb_agg(to_jsonb(o) ORDER BY to_jsonb(o)) FROM check_observation o
+        WHERE (workbook,sheet,source_row) <> ('check-cutoff-browser','checks',3))
+    )::text)`)
+    const before = history()
+    const match = (row, id = 'june-mailed') => fresh.evaluate(async ({row,id}) => {
+      const r = await fetch('/scheduled/check-match', {method:'PUT', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({id, workbook:'check-cutoff-browser', sheet:'checks', row})})
+      return [r.status, await r.json()]
+    }, {row,id})
+    await fresh.getByRole('button',{name:'Review posted match: June mailed check'}).click()
+    await fresh.getByText(/Multiple eligible postings/).waitFor()
+    const select = fresh.getByLabel('Existing posted transaction')
+    assert.equal(await select.inputValue(),'')
+    assert.equal(await select.locator('option').count(),3)
+    await fresh.getByRole('button',{name:'Confirm posted match'}).click()
+    assert.equal(psql("SELECT count(*) FROM check_observation WHERE match_id='june-mailed'"),'0')
+    for (const row of [5,6,7,999]) assert.equal((await match(row))[0],409)
+    assert.equal((await match('3'))[0],400)
+    assert.equal((await match(3,'june-cleared'))[0],409)
+    assert.equal(history(),before)
+    await select.selectOption('0')
+    await fresh.getByRole('button',{name:'Confirm posted match'}).click()
+    await fresh.getByText('Posted match confirmed.',{exact:true}).waitFor()
+    assert.deepEqual(await match(3),[200,{result:'replayed'}])
+    assert.equal((await match(4))[0],409)
+    assert.equal(history(),before)
+    assert.equal(psql("SELECT count(*) FROM check_observation WHERE match_id='june-mailed'"),'1')
+    // Remove temporary deliberately unresolved test observations before unrelated scenarios.
+    psql("DELETE FROM check_observation WHERE workbook='check-cutoff-browser' AND source_row BETWEEN 4 AND 7; DELETE FROM workbook_entries WHERE workbook='check-cutoff-browser' AND source_row BETWEEN 4 AND 7;")
+    console.log(JSON.stringify({revision,node:process.version,chromium:browser.version(),postedMatch:{
+      explicitIdentity:true, ambiguousNotPreselected:true, wrongAccountCentsAndIssuanceRefused:true,
+      replayAndConflictingChoiceChecked:true, sourceAndCheckpointHistoryUnchanged:true}}))
+  } else {
   assert.equal(psql("SELECT confirm_check_match('fictional-checking','check-cutoff-browser','checks',3,'june-mailed')"), 'accepted')
+  }
   assert.equal(psql("SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',3)"), 'replayed')
   assert.equal(psql("SELECT confirm_check_match('fictional-checking','check-cutoff-browser','checks',3,'june-mailed')"), 'replayed')
   await fresh.getByRole('button', {name:'Apply opening'}).click()
