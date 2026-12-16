@@ -12,14 +12,12 @@ jobs:
           POSTGRES_DB: easywind_synthetic
           POSTGRES_PASSWORD: disposable-ci-only
         ports:
-          - 55432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres -d easywind_synthetic"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
-    env:
-      SCHEDULE_DB_PORT: '55432'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,10 +30,12 @@ jobs:
       - name: Prepare disposable synthetic database
         env:
           PGPASSWORD: disposable-ci-only
+          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
             -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql -f local-register/fixtures.sql
       - name: Rehearse the statement in Chromium across app restarts
         env:
+          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
           REHEARSAL_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node tests/statement-rehearsal-browser.mjs
