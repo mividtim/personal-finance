@@ -5,6 +5,7 @@ const cancel = document.querySelector('#cancel')
 const statusLine = document.querySelector('#status')
 const table = document.querySelector('#entries')
 const cancellationRehearsal = table.hasAttribute('data-cancellation-rehearsal')
+const checkIntentRehearsal = table.hasAttribute('data-check-intent-rehearsal')
 const summary = document.querySelector('#forecast')
 const openingForm = document.querySelector('#opening-form')
 const openingChoice = document.querySelector('#opening-choice')
@@ -113,7 +114,7 @@ function applyForecast(next) {
   refresh().catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
 }
 let editing = null
-let changingCancellation = false
+let changingRehearsal = false
 const pendingKey = 'scheduled-create:fictional-checking'
 let pending = null
 const fields = Array.from(form.querySelectorAll('input'))
@@ -226,7 +227,7 @@ async function refresh(compare = false) {
       edit.textContent = 'Edit'
       edit.setAttribute('aria-label', 'Edit ' + entry.description)
       edit.onclick = () => {
-        if (save.disabled || pending || changingCancellation) return
+        if (save.disabled || pending || changingRehearsal) return
         editing = entry.id
         form.elements.date.value = entry.date
         form.elements.position.value = entry.position
@@ -239,13 +240,44 @@ async function refresh(compare = false) {
         form.elements.date.focus()
       }
       const action = row.insertCell()
-      if (!check && !entry.cancelled) action.append(edit)
-      if (cancellationRehearsal && !entry.tracking && !check && BigInt(entry.delta) < 0n) {
+      if (!check && !entry.expectedClearing && !entry.cancelled) action.append(edit)
+      if (cancellationRehearsal && !entry.tracking && !entry.expectedClearing && !check && BigInt(entry.delta) < 0n) {
         const change = document.createElement('button')
         change.textContent = entry.cancelled ? 'Restore payment' : 'Cancel payment'
         change.setAttribute('aria-label', change.textContent + ': ' + entry.description)
         change.onclick = () => changeCancellation(entry, !entry.cancelled)
         action.append(change)
+      }
+      if (checkIntentRehearsal && selected && valid && !entry.cancelled &&
+          !entry.expectedClearing && !check && BigInt(entry.delta) < 0n) {
+        const track = document.createElement('button')
+        track.textContent = 'Track outstanding check'
+        track.setAttribute('aria-label', track.textContent + ': ' + entry.description)
+        track.onclick = () => {
+          if (save.disabled || pending || editing || changingRehearsal) return
+          const intent = document.createElement('form')
+          const date = document.createElement('input')
+          date.type = 'date'
+          date.required = true
+          date.min = entry.date
+          date.max = '9999-12-31'
+          date.setAttribute('aria-label', 'Expected clearing date')
+          const submit = document.createElement('button')
+          submit.textContent = 'Save outstanding check'
+          const dismiss = document.createElement('button')
+          dismiss.type = 'button'
+          dismiss.textContent = 'Dismiss'
+          dismiss.onclick = () => { intent.replaceWith(track); track.focus() }
+          intent.append(date, submit, dismiss)
+          intent.onsubmit = event => {
+            event.preventDefault()
+            trackOutstandingCheck(entry, date.value)
+          }
+          track.replaceWith(intent)
+          statusLine.textContent = ''
+          date.focus()
+        }
+        action.append(track)
       }
       return row
     })
@@ -288,8 +320,8 @@ async function refresh(compare = false) {
 }
 
 async function changeCancellation(entry, cancelled) {
-  if (save.disabled || pending || editing || changingCancellation) return
-  changingCancellation = true
+  if (save.disabled || pending || editing || changingRehearsal) return
+  changingRehearsal = true
   save.disabled = true
   lockOpening(true)
   if (worksheetButton) worksheetButton.disabled = true
@@ -314,7 +346,39 @@ async function changeCancellation(entry, cancelled) {
     clearForecast('Payment status is unavailable. Reopen the register to check.')
     statusLine.textContent = 'Change not confirmed in the register. Reopen it before trying again.'
   } finally {
-    changingCancellation = false
+    changingRehearsal = false
+  }
+}
+
+async function trackOutstandingCheck(entry, expectedClearing) {
+  if (save.disabled || pending || editing || changingRehearsal) return
+  changingRehearsal = true
+  save.disabled = true
+  lockOpening(true)
+  if (worksheetButton) worksheetButton.disabled = true
+  statusLine.textContent = 'Checking outstanding check status…'
+  let confirmed = false
+  let refused
+  try {
+    const response = await fetch('/scheduled/check-intent', {method:'PUT',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:entry.id, expectedClearing})})
+    const result = await response.json()
+    confirmed = response.ok && result.expectedClearing === expectedClearing &&
+      ['accepted','replayed'].includes(result.result)
+    if ([400,404,409].includes(response.status)) refused = result.error
+  } catch {}
+  try {
+    const snapshot = await refresh()
+    const updated = snapshot?.find(row => row.id === entry.id)
+    statusLine.textContent = confirmed && updated?.expectedClearing === expectedClearing
+      ? 'Outstanding check tracked. This does not mark it cleared.'
+      : refused ?? 'Check not confirmed. Check the refreshed register before trying again.'
+  } catch {
+    table.replaceChildren()
+    clearForecast('Check status is unavailable. Reopen the register to check.')
+    statusLine.textContent = 'Check not confirmed in the register. Reopen it before trying again.'
+  } finally {
+    changingRehearsal = false
   }
 }
 
@@ -365,7 +429,7 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
 
 form.onsubmit = async event => {
   event.preventDefault()
-  if (save.disabled || changingCancellation || (editOnly && !editing)) return
+  if (save.disabled || changingRehearsal || (editOnly && !editing)) return
   let data = pending
   if (!data) {
     data = Object.fromEntries(new FormData(form))

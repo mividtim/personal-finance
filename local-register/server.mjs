@@ -39,6 +39,7 @@ const candidateOwner = candidate ? candidateOwnerConfig(process.env) : null
 const owner = candidate ? null : ownerConfig(process.env)
 if (candidateOwner && !(await candidateOwner())) throw new Error('Invalid synthetic candidate trust bundle.')
 const cancellationRehearsal = !candidate && !owner && process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1'
+const checkIntentRehearsal = !candidate && !owner && process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1'
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
   database:'easywind_synthetic', password:'disposable-ci-only'}
@@ -52,7 +53,7 @@ const assets = new Map([
 
 // Fixed local, synthetic database. psql quotes all values as SQL literals;
 // -f - enables variable interpolation, unlike a SQL command passed via -c.
-// Only the opt-in, disposable import connection uses these session settings.
+// Only opt-in disposable rehearsal connections use these session settings.
 const rehearsalLogOptions = [
   'log_statement=none', 'log_duration=off', 'log_min_duration_statement=-1',
   'log_min_duration_sample=-1', 'log_transaction_sample_rate=0',
@@ -107,9 +108,11 @@ const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   'id', id, 'date', to_char(effective, 'YYYY-MM-DD'), 'position', position::text,
   'description', description, 'delta', delta::text${cancellationRehearsal ? `,
   'cancelled', cancelled, 'tracking', EXISTS (SELECT 1 FROM check_intent AS i
+    WHERE i.account = e.account AND i.check_id = e.id)` : ''}${checkIntentRehearsal ? `,
+  ${cancellationRehearsal ? '' : "'cancelled', cancelled, "}'expectedClearing', (SELECT to_char(i.assumed_on, 'YYYY-MM-DD') FROM check_intent AS i
     WHERE i.account = e.account AND i.check_id = e.id)` : ''})
   ORDER BY effective, position, id COLLATE "C"), '[]'::json)
-  FROM ${cancellationRehearsal ? `
+  FROM ${cancellationRehearsal || checkIntentRehearsal ? `
   (SELECT * FROM scheduled_entries WHERE account = :'account') AS e` : `read_scheduled_entries(:'account')`}`
 // The edit precheck shares the guarded bound path: it must not put even the
 // account literal in statement logs if a role setting drifts after startup.
@@ -228,6 +231,9 @@ const server = createServer(async (req, res) => {
       if (cancellationRehearsal && assetPath === '/') {
         content = content.replace('<tbody id="entries">', '<tbody id="entries" data-cancellation-rehearsal>')
       }
+      if (checkIntentRehearsal && assetPath === '/') {
+        content = content.replace('<tbody id="entries"', '<tbody id="entries" data-check-intent-rehearsal')
+      }
       if (candidate && assetPath === '/') {
         content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
           .replace('<script src="/statement-rehearsal.js"></script>', '')
@@ -272,6 +278,44 @@ const server = createServer(async (req, res) => {
     if (['/statement-rehearsal', '/statement-rehearsal/preview', '/statement-rehearsal/commit'].includes(req.url)) {
       if (candidate) return send(404, {error:'Not found.'})
       return await rehearsal(req, send, sql, body, origin(), account)
+    }
+    if (req.url === '/scheduled/check-intent') {
+      if (!checkIntentRehearsal) return send(404, {error:'Not found.'})
+      if (req.method !== 'PUT') return send(405, {error:'Method not allowed.'})
+      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin() ||
+          req.headers['content-type'] !== 'application/json') return send(403, {error:'Use the local register to save.'})
+      const data = await body(req)
+      if (!data || Object.keys(data).sort().join(',') !== 'expectedClearing,id' ||
+          typeof data.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(data.id) ||
+          typeof data.expectedClearing !== 'string' || !Number.isFinite(calendarDay(data.expectedClearing))) {
+        return send(400, {error:'Enter a valid expected clearing date.'})
+      }
+      // Lock the selected account's schedule row before checking eligibility.
+      // The domain pins the stored identity, issuance date, and exact debit.
+      const outcome = (await sql(`BEGIN;
+        SELECT count(*) FROM (SELECT 1 FROM scheduled_entries
+          WHERE account = :'account' AND id = :'id' FOR UPDATE) AS locked;
+        WITH entry AS (
+          SELECT delta, effective, cancelled FROM scheduled_entries
+          WHERE account = :'account' AND id = :'id'
+        )
+        SELECT CASE
+          WHEN NOT EXISTS (SELECT FROM entry) THEN 'missing'
+          WHEN EXISTS (SELECT FROM entry WHERE delta >= 0 OR cancelled) THEN 'ineligible'
+          WHEN EXISTS (SELECT FROM entry WHERE effective > :'expected'::date) THEN 'early'
+          WHEN EXISTS (SELECT FROM check_intent WHERE account = :'account' AND check_id = :'id'
+            AND assumed_on <> :'expected'::date) THEN 'conflict'
+          ELSE record_check_intent(:'account', :'id', :'expected'::date)
+        END;
+        COMMIT;`, {id:data.id, expected:data.expectedClearing}, true)).trim().split('\n')
+      const result = outcome.at(-2)
+      if (outcome.at(-1) !== 'COMMIT') throw new Error()
+      if (result === 'missing') return send(404, {error:'Scheduled entry not found in this checking account.'})
+      if (result === 'ineligible') return send(409, {error:'Only active scheduled debits can be tracked as checks.'})
+      if (result === 'early') return send(409, {error:'Expected clearing cannot be before issuance.'})
+      if (result === 'conflict') return send(409, {error:'A different clearing date is already tracked.'})
+      if (!['accepted','replayed'].includes(result)) throw new Error()
+      return send(200, {expectedClearing:data.expectedClearing, result})
     }
     if (req.url === '/scheduled/cancellation') {
       if (!cancellationRehearsal) return send(404, {error:'Not found.'})
