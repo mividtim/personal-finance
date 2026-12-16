@@ -5,12 +5,18 @@
 <title>Fictional checking register</title>
 <h1>Fictional checking register</h1>
 <p>Local PostgreSQL test only. Don’t enter real financial data.</p>
-<p>2034 forecast · Reserve $500.00</p>
+<p id="default-horizon">2034 forecast · Reserve $500.00</p>
 <form id="opening-form">
   <label>Forecast opening <select id="opening-choice" disabled>
     <option value="">Fictional sample balance ($1,000.00)</option>
   </select></label>
   <button id="apply-opening" disabled>Apply opening</button>
+</form>
+<form id="forecast-range">
+  <p>For a custom range, use a verified statement close as the opening balance. The forecast starts the next day and includes the end date (up to 366 projected days).</p>
+  <label>Statement close date <input name="close" type="date" disabled></label>
+  <label>Forecast end date <input name="end" type="date" disabled></label>
+  <button disabled>Apply date range</button>
 </form>
 <p><output id="opening-status" aria-live="polite"></output></p>
 <p id="forecast-scope" hidden></p>

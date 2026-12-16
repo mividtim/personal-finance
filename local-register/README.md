@@ -187,3 +187,18 @@ not live Access. Pending: operator-approved provisioning and rotation of
 live Access keys, scoped database grants and logging/secret review,
 a supported service supervisor, database recovery/restart ownership, and
 verified live routing/authentication. No real data or deployment is approved.
+
+
+### Explicit forecast dates (isolated rehearsal only)
+
+Use **Apply date range** with a verified statement close date and an end date.
+The opening is the approved balance at the close of the selected UTC calendar
+day; projections start the next day and include the end day. The range must
+contain 1–366 projected days. Both dates are saved in the URL
+(`?statement=YYYY-MM-DD&end=YYYY-MM-DD`), and a refresh rechecks the selected
+account's close. Invalid ranges and unavailable or review-required closes show
+no forecast; the app does not substitute the fictional sample balance.
+Use **Apply opening** to return to the original fixture horizon. No date range
+changes the schedule write policy or enables stateful reads on the static demo.
+The signed-owner candidate still uses its fixed 2034 scope; it does not accept
+custom ranges.
