@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
+import { candidateOwnerConfig } from './candidate-owner.mjs'
 import { candidateConfig } from './candidate-config.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
 
@@ -33,8 +34,9 @@ function ownerConfig(env) {
   }
 }
 const candidate = candidateConfig(process.env)
-const owner = ownerConfig(process.env)
-if (candidate && !owner) throw new Error('Candidate requires signed owner authorization.')
+const candidateOwner = candidate ? candidateOwnerConfig(process.env) : null
+const owner = candidate ? null : ownerConfig(process.env)
+if (candidateOwner && !(await candidateOwner())) throw new Error('Invalid synthetic candidate trust bundle.')
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
   database:'easywind_synthetic', password:'disposable-ci-only'}
@@ -124,10 +126,13 @@ const server = createServer(async (req, res) => {
   }
   try {
     if (req.headersDistinct.host?.length !== 1 || req.headers.host !== (candidate?.localHost ?? new URL(origin()).host)) return send(403, {error:'Use the loopback URL.'})
-    if (owner) {
+    if (owner || candidateOwner) {
       // Node keeps every field separately here; require exactly one assertion.
       const assertions = req.headersDistinct['cf-access-jwt-assertion']
-      if (assertions?.length !== 1 || !verifyAccessOwner(assertions[0], owner)) {
+      const trusted = assertions?.length === 1 && candidateOwner ? await candidateOwner() : null
+      if (assertions?.length !== 1 || (candidateOwner
+          ? !trusted || !verifyAccessOwner(assertions[0], trusted.config, trusted.now)
+          : !verifyAccessOwner(assertions[0], owner))) {
         return send(403, {error:'Owner authorization required.'})
       }
     }

@@ -108,7 +108,9 @@ fictional account. A lost response uses the same locked-draft retry as the
 local register, across reloads of the same tab and HTTPS origin.
 
 Set `SCHEDULE_CANDIDATE_MODE=synthetic`, `SCHEDULE_GATEWAY_OWNER=1` and the
-same synthetic public-key configuration as above. Set each of
+identity-only JSON in `SCHEDULE_GATEWAY_CONFIG` (`issuer`, `audience`, and
+`ownerSubject`; no key fields). Set `SCHEDULE_CANDIDATE_KEY_BUNDLE` to an
+absolute path to the operator-controlled trust file described below. Set each of
 `SCHEDULE_CANDIDATE_DB_HOST` (127.0.0.1), `SCHEDULE_CANDIDATE_DB_PORT`,
 `SCHEDULE_CANDIDATE_DB_NAME` (easywind_synthetic),
 `SCHEDULE_CANDIDATE_DB_USER` (easywind_candidate_ prefix), and
@@ -126,8 +128,31 @@ browser Origin unchanged; neither forwarded identity nor forwarded host/origin
 headers substitute for the signed assertion or these configured values.
 The app always binds to loopback, independently of that HTTPS origin.
 
+#### Candidate trust bundle (synthetic only)
+
+Store JSON with `issuedAt`, `expiresAt`, and `keys` (one or two entries).
+Each entry has `kid`, `alg` (`RS256`), `pem` (RSA public SPKI PEM,
+2048–4096 bits), `notBefore`, and `notAfter`. All timestamps are integer Unix
+seconds. Bundle validity is at most seven days. Key windows must fit inside
+the bundle window; overlap is optional. Keep the previous key in the next
+snapshot only for its intended overlap, then remove it. Issue each changed
+snapshot with a strictly newer `issuedAt`, no later than the host clock.
+
+Only the trusted operator should be able to write the file or replace any
+element of its path; the service needs read/traverse access only. Write a
+complete replacement in the same directory with restricted permissions, then
+rename it atomically over the configured regular file. Never write it in
+place or use symlinks. The candidate reads a capped snapshot at startup and
+for each assertion-bearing request. An invalid, expired, inaccessible or
+older snapshot denies access rather than reusing previous keys; the same
+issuance time can only repeat identical bytes. Rollback detection is
+in-memory, not durable across restart, so operator-controlled provisioning
+must never reinstall retired trust. Already-authorized requests are not
+revoked mid-flight. No assertion-controlled trust, URL lookup, network key
+fetch, or private key storage is supported.
+
 CI uses generated test credentials/keys and a disposable local TLS adapter,
 not live Access. Pending: operator-approved provisioning and rotation of
-trusted Access keys, scoped database grants and logging/secret review,
+live Access keys, scoped database grants and logging/secret review,
 a supported service supervisor, database recovery/restart ownership, and
 verified live routing/authentication. No real data or deployment is approved.

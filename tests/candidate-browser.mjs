@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {execFileSync, spawn, spawnSync} from 'node:child_process'
 import {generateKeyPairSync, randomBytes, sign} from 'node:crypto'
 import {once} from 'node:events'
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {request} from 'node:http'
 import {createServer} from 'node:https'
 import {tmpdir} from 'node:os'
@@ -30,23 +30,35 @@ const cfg = {issuer:'https://fixture-access.example',audience:'candidate',ownerS
   kid:'ci',pem:keys.publicKey.export({type:'spki',format:'pem'})}
 const now = Math.floor(Date.now()/1000)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-const token = subject => {
-  const input = encode({alg:'RS256',typ:'JWT',kid:cfg.kid})+'.'+encode({
+const token = (subject, kid = cfg.kid, signer = keys, claims = {}) => {
+  const input = encode({alg:'RS256',typ:'JWT',kid})+'.'+encode({
     iss:cfg.issuer,aud:[cfg.audience],sub:subject,email:'owner@example.invalid',type:'app',
-    iat:now,nbf:now,exp:now+600})
-  return input+'.'+sign('sha256',Buffer.from(input),keys.privateKey).toString('base64url')
+    iat:now,nbf:now,exp:now+600,...claims})
+  return input+'.'+sign('sha256',Buffer.from(input),signer.privateKey).toString('base64url')
 }
 const owner = token('owner'), other = token('non-owner')
 const header = 'cf-access-jwt-assertion', localHost = '127.0.0.1:4180'
 const dir = mkdtempSync(join(tmpdir(),'candidate-test-'))
-let browser, app, target, proxy, dropped = false, dropNext = false, output = ''
+let browser, app, target, proxy, dropped = false, dropNext = false, output = '', proxyAssertion = owner
+const privateCanaries = [password,owner,other,cfg.pem,cfg.pem.split('\n')[1]]
+const bundlePath = join(dir,'trusted.json')
+const material = (kid,pair,notBefore=now-60,notAfter=now+600) => ({kid,alg:'RS256',
+  pem:pair.publicKey.export({type:'spki',format:'pem'}),notBefore,notAfter})
+const previous = material('ci',keys)
+const snapshot = (keys,issuedAt=now-60,expiresAt=now+600) => ({keys,issuedAt,expiresAt})
+const install = raw => {
+  const next = bundlePath+'.next'
+  writeFileSync(next,typeof raw === 'string' ? raw : JSON.stringify(raw),{mode:0o600})
+  renameSync(next,bundlePath)
+}
+const initial = snapshot([previous])
 try {
   const cert = join(dir,'cert.pem'), key = join(dir,'key.pem')
   execFileSync('openssl',['req','-x509','-nodes','-newkey','rsa:2048','-days','1',
     '-subj','/CN=candidate.example.test','-keyout',key,'-out',cert],{stdio:'ignore'})
   proxy = createServer({key:readFileSync(key),cert:readFileSync(cert)}, (incoming,res) => {
     const forward = request(target+incoming.url,{method:incoming.method,
-      headers:{...incoming.headers,host:localHost,[header]:owner}}, upstream => {
+      headers:{...incoming.headers,host:localHost,[header]:proxyAssertion}}, upstream => {
       if (dropNext && incoming.method === 'POST' && incoming.url === '/scheduled' && upstream.statusCode === 200) {
         dropNext = false
         dropped = true
@@ -63,10 +75,12 @@ try {
   }).listen(0,'127.0.0.1')
   await once(proxy,'listening')
   const origin = 'https://candidate.example.test:'+proxy.address().port
+  install(initial)
+  const {issuer,audience,ownerSubject} = cfg
   const env = {PATH:process.env.PATH,SCHEDULE_APP_PORT:'0',SCHEDULE_GATEWAY_OWNER:'1',
-    SCHEDULE_GATEWAY_CONFIG:JSON.stringify(cfg)}
+    SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
-    MODE:'synthetic',DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
+    MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
     DB_PASSWORD:password,LOCAL_HOST:localHost,WRITE_ORIGIN:origin
   }).map(([k,v])=>['SCHEDULE_CANDIDATE_'+k,v]))
   const cmd = ['local-register/candidate.mjs']
@@ -76,11 +90,15 @@ try {
     const result = spawnSync(process.execPath,cmd,{env:childEnv,encoding:'utf8',timeout:8000})
     assert.equal(result.status,1)
     assert.equal(result.stdout,'')
-    output += result.stderr
+    output += result.stdout + result.stderr
   }
   for (const key of Object.keys(candidate).concat('SCHEDULE_GATEWAY_OWNER','SCHEDULE_GATEWAY_CONFIG')) {
     refuse({[key]:undefined})
   }
+  refuse({SCHEDULE_GATEWAY_CONFIG:JSON.stringify(cfg)})
+  install('{bad startup bundle')
+  refuse({})
+  install(initial)
   refuse({SCHEDULE_STATEMENT_REHEARSAL:'1'})
   refuse({SCHEDULE_CANDIDATE_WRITE_ORIGIN:origin.replace('https:','http:')})
   refuse({SCHEDULE_CANDIDATE_DB_PASSWORD:'wrong-candidate-test-password'})
@@ -93,6 +111,7 @@ try {
   const start = async (extra = {}) => {
     app = spawn(process.execPath,cmd,{env:{...env,...candidate,...extra},stdio:['ignore','pipe','pipe']})
     app.stderr.on('data',chunk=>{output+=chunk})
+    app.stdout.on('data',chunk=>{output+=chunk})
     const [line] = await once(app.stdout,'data',{signal:AbortSignal.timeout(8000)})
     target = String(line).trim()
     assert.match(target,/^http:\/\/127\.0\.0\.1:\d+$/)
@@ -197,11 +216,64 @@ try {
   const fresh = await open()
   await fresh.getByText('Candidate retry bill',{exact:true}).waitFor()
   assert.equal(await fresh.locator('#statement-rehearsal').count(),0)
+  const nextKeys = generateKeyPairSync('rsa',{modulusLength:2048})
+  const next = material('next',nextKeys,now-50)
+  const rotated = token('owner','next',nextKeys)
+  privateCanaries.push(rotated,next.pem,next.pem.split('\n')[1])
+  const get = (assertion,path='/') => write({[header]:assertion},'GET',path)
+  assert.equal(await get(rotated),403)
+  const overlap = snapshot([{...previous,notBefore:now-50},next],now-50)
+  install(overlap)
+  assert.equal(await get(owner),200)
+  proxyAssertion = rotated
+  const rotationPage = await open()
+  await rotationPage.getByText('Candidate retry bill',{exact:true}).waitFor()
+  await rotationPage.close()
+  for (const claims of [{iss:'https://different.example'},{aud:['different']},{sub:'different'}]) {
+    assert.equal(await get(token('owner','next',nextKeys,claims)),403)
+  }
+  const assertDenied = async () => {
+    for (const path of ['/','/register.js','/exact-usd.js','/register-state']) {
+      assert.equal(await get(rotated,path),403)
+    }
+    assert.equal(await write({[header]:rotated}),403)
+    assert.equal(await write({[header]:rotated},'POST','/scheduled',created),403)
+    assert.equal(current(),'-345')
+    assert.equal(counts(),'1|1|0')
+  }
+  const retirement = snapshot([{...next,notBefore:now-40}],now-40)
+  install(retirement)
+  assert.equal(await get(owner),403)
+  assert.equal(await get(rotated),200)
+  const freshSnapshot = (keys,expiresAt) => snapshot(keys,now-30,expiresAt)
+  for (const bad of [
+    overlap, // previously valid but superseded (rollback)
+    {...retirement,expiresAt:now+599}, // conflicting contents at same issuedAt
+    freshSnapshot([next],now-1), // expired bundle
+    '{bad refresh LOG-CANARY', 'x'.repeat(8193),
+    freshSnapshot([{...next,notBefore:now-30,alg:'PS256'}]),
+    freshSnapshot([{...next,notBefore:now-30},{...next,notBefore:now-30}]),
+    freshSnapshot([{...next,notBefore:now-30}],now+8*86400)
+  ]) {
+    install(bad)
+    await assertDenied()
+  }
+  rmSync(bundlePath)
+  await assertDenied()
+  const timed = snapshot([{...next,notBefore:now-20,notAfter:now-1},
+    {...previous,notBefore:now+300}],now-20)
+  install(timed)
+  assert.equal(await get(rotated),403)
+  assert.equal(await get(owner),403)
+  install(snapshot([{...next,notBefore:now-10}],now-10))
+  assert.equal(await get(rotated),200)
+  assert.equal(await get(owner),403)
+  console.log('Candidate generated-key overlap, retirement, timed eligibility, invalid/stale/missing refresh, recovery and route protection verified.')
   console.log('Candidate HTTPS Chromium edit, restricted create, lost response, field lock, fresh-process replay, conflict, and direct-write denials verified.')
 } finally {
   await browser?.close()
   if (app && app.exitCode === null && app.signalCode === null) app.kill()
   proxy?.close()
   rmSync(dir,{recursive:true,force:true})
-  assert.ok([password,owner,other].every(value=>!output.includes(value)), 'Test secret appeared in app output')
+  assert.ok([...privateCanaries,'LOG-CANARY'].every(value=>!output.includes(value)), 'Test secret appeared in app output')
 }
