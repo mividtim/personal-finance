@@ -41,6 +41,8 @@ if (candidateOwner && !(await candidateOwner())) throw new Error('Invalid synthe
 const cedarWorksheetRehearsal = !candidate && !owner && process.env.SCHEDULE_STATEMENT_REHEARSAL === '1'
 const cancellationRehearsal = !candidate && !owner && process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1'
 const checkIntentRehearsal = !candidate && !owner && process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1'
+const monthlyRehearsal = !candidate && !owner && process.env.SCHEDULE_MONTHLY_REHEARSAL === '1'
+const monthlyLimit = 256
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
   database:'easywind_synthetic', password:'disposable-ci-only'}
@@ -159,7 +161,17 @@ const readRange = (statement, end) => sql(`
     SELECT k.* FROM bounds b JOIN selected_close c ON NOT c.needs_review
     CROSS JOIN LATERAL read_check_cutoff(b.account, b.opening, b.ending) k
   )
+  ${monthlyRehearsal ? `, monthly AS (
+    SELECT m.* FROM bounds b JOIN selected_close c ON NOT c.needs_review
+    CROSS JOIN LATERAL public.read_monthly_checking_debits(b.account, b.opening + 1, b.ending) m
+    LIMIT ${monthlyLimit + 1}
+  )` : ''}
   SELECT json_build_object(
+    ${monthlyRehearsal ? `'monthly', (SELECT CASE WHEN count(*) <= ${monthlyLimit}
+      THEN coalesce(json_agg(json_build_object(
+        'id', occurrence_id, 'date', to_char(effective, 'YYYY-MM-DD'), 'delta', delta::text
+      ) ORDER BY effective, (occurrence_id->>2) COLLATE "C"), '[]'::json)
+      END FROM monthly),` : ''}
     'entries', (${entryQuery.replace(":'account'", '$1')}
       WHERE effective <= $3::date),
     'checks', (SELECT coalesce(json_agg(json_build_object(
@@ -173,7 +185,7 @@ const readRange = (statement, end) => sql(`
     )), '[]'::json) FROM selected_close))
 ` + String.raw`\bind :account :statement :end
 \g
-`, {statement, end})
+`, {statement, end}, monthlyRehearsal)
 
 // Both dates are UTC calendar dates. The opening close is excluded;
 // the end date is included, with at most 366 projected days.

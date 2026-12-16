@@ -123,6 +123,7 @@ try {
   const env = {PATH:process.env.PATH,SCHEDULE_APP_PORT:'0',SCHEDULE_GATEWAY_OWNER:'1',
     SCHEDULE_CANCELLATION_REHEARSAL:'1',
     SCHEDULE_CHECK_INTENT_REHEARSAL:'1',
+    SCHEDULE_MONTHLY_REHEARSAL:'1',
     SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
     MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,

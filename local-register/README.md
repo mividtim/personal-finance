@@ -243,3 +243,13 @@ require review outside this rehearsal. The action changes only the link;
 it does not create postings or adjust the statement close. If confirmation
 isn't returned, inspect the refreshed register before retrying. The standalone
 static demo and signed-owner surfaces do not offer this operation.
+
+### Saved monthly debits (isolated fictional rehearsal only)
+
+With migration 008 and `SCHEDULE_MONTHLY_REHEARSAL=1` on the ordinary
+synthetic loopback register, apply a custom date range from an approved close.
+Saved monthly debits appear as read-only rows after tracked check effects and
+before manual items on the same day. Monthly ties use the series ID order.
+The close day is excluded and the range end included. More than 256 occurrences
+withholds the entire forecast; shorten the range to retry. The default range,
+flag-off mode and signed-owner candidate do not read these occurrences.
