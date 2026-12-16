@@ -5,6 +5,7 @@ import {release} from 'node:os'
 import {checkForecastSnapshots} from './forecast-snapshot-browser.mjs'
 import {checkSyncReplay} from './sync-replay-browser.mjs'
 import {checkPayrollSample} from './payroll-sample-browser.mjs'
+import {checkCardUtilizationSample} from './card-utilization-sample-browser.mjs'
 const browser = await chromium.launch()
 try {
   const page = await browser.newPage()
@@ -296,6 +297,7 @@ try {
   }
   await checkSyncReplay(browser)
   await checkPayrollSample(browser)
+  await checkCardUtilizationSample(browser)
 } finally { await browser.close() }
 
 if (process.env.GITHUB_ACTIONS === 'true') await import('./webmcp-browser.mjs')
