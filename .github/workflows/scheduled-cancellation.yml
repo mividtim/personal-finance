@@ -1,0 +1,87 @@
+name: Scheduled cancellation PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  scheduled-cancellation-postgres:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify reversible schedule cancellation through domain SQL
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          container=easywind-cancel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$container" -e POSTGRES_DB=easywind_synthetic \
+            -e POSTGRES_PASSWORD=disposable-ci-only postgres:16.10-bookworm \
+            -c log_statement=none -c log_min_error_statement=panic \
+            -c log_error_verbosity=terse >/dev/null
+          db() { docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d easywind_synthetic "$@"; }
+          ready=false
+          for _ in {1..60}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d easywind_synthetic >/dev/null 2>&1; then ready=true; break; fi
+            sleep 1
+          done
+          "$ready"
+          db -Atc 'SELECT version()'
+          private_sql() {
+            local stage="$1"
+            shift
+            if ! db "$@" >/dev/null 2>&1; then
+              printf 'Failed %s; raw SQL output withheld.\n' "$stage"
+              exit 1
+            fi
+          }
+          for migration in db/00[1-6]*.sql; do
+            private_sql "$migration" < "$migration"
+          done
+          private_sql seed < tests/postgres-scheduled-cancellation-seed.sql
+          private_sql migration < db/007-scheduled-cancellation.sql
+          private_sql migration-replay < db/007-scheduled-cancellation.sql
+          private_sql cancellation < tests/postgres-scheduled-cancellation.sql
+          echo 'Verified default active, cancel and replay, stable fields and receipt, exclusion, wrong-account/missing, tracked/matched, and field-edit refusals. Financial state unchanged.'
+          private_sql restore < tests/postgres-scheduled-cancellation-restore.sql
+          if ! result="$(db -Atc "SELECT id,position,delta FROM read_active_scheduled_entries('fictional-checking') WHERE effective='2034-07-01'" 2>/dev/null)" ||
+             [[ "$result" != $'payment|4|-9007199254740993\nsibling|4|-10' ]]; then
+            echo 'Restored ordering or exact minor units failed; raw output withheld.'
+            exit 1
+          fi
+          echo 'Fresh connections verified durable cancel and restore, restore replay, stable same-day ordering and exact signed cents.'
+          private_sql candidate-role -c 'CREATE ROLE easywind_candidate_ci LOGIN; CREATE ROLE unrelated_ci'
+          # Test PUBLIC denial before fixture setup revokes all PUBLIC routines.
+          private_sql public-denial <<'SQL'
+          DO $$
+          BEGIN
+            IF has_function_privilege('unrelated_ci','read_active_scheduled_entries(text)','EXECUTE')
+              OR has_function_privilege('unrelated_ci','set_scheduled_cancellation(text,text,boolean)','EXECUTE')
+              OR has_function_privilege('unrelated_ci','guard_cancelled_schedule_edit()','EXECUTE') THEN
+              RAISE EXCEPTION 'PUBLIC received a cancellation privilege';
+            END IF;
+          END $$;
+          SQL
+          sed 's/\bpostgres\b/easywind_candidate_ci/g' tests/restricted-pg18-role.sql |
+            private_sql candidate-restrictions
+          private_sql candidate-create < tests/candidate-create-role.sql
+          private_sql candidate-denial <<'SQL'
+          SET ROLE easywind_candidate_ci;
+          DO $$
+          BEGIN
+            BEGIN
+              PERFORM read_active_scheduled_entries('fictional-checking');
+              RAISE EXCEPTION 'Candidate active read unexpectedly allowed';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              PERFORM set_scheduled_cancellation('fictional-checking','payment',true);
+              RAISE EXCEPTION 'Candidate cancellation unexpectedly allowed';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              UPDATE scheduled_entries SET cancelled=true WHERE id='payment';
+              RAISE EXCEPTION 'Candidate raw cancellation unexpectedly allowed';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+          END $$;
+          SQL
+          echo 'PUBLIC and candidate cancellation privileges denied, with candidate direct column write denied.'
