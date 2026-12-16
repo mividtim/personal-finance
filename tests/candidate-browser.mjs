@@ -43,6 +43,7 @@ const committedDescription = "CI committed quote ' slash \\ b819df19"
 const retryDescription = 'CI replayed write 8af2bc1f'
 const refusalDescription = 'CI scheduled write refusal f230dc972'
 const refusalCreate = 'CI scheduled create refusal bc902df51'
+const conflictDescription = 'CI conflicting retry payload e628f4c0'
 const refusalAmount = '-86502147'
 const refusalId = '6dfdbe8c-8a63-4d67-91fe-5bb99031a783'
 psql(`ALTER TABLE scheduled_entries ADD CONSTRAINT candidate_ci_refusal CHECK (delta <> ${refusalAmount});`)
@@ -64,7 +65,8 @@ const header = 'cf-access-jwt-assertion', localHost = '127.0.0.1:4180'
 const dir = mkdtempSync(join(tmpdir(),'candidate-test-'))
 let browser, app, target, proxy, dropped = false, dropNext = false, output = '', proxyAssertion = owner
 const privateCanaries = [password,owner,other,cfg.pem,cfg.pem.split('\n')[1],
-  refusalDescription,refusalCreate,refusalAmount,refusalId,committedDescription,retryDescription]
+  refusalDescription,refusalCreate,refusalAmount,refusalId,committedDescription,retryDescription,
+  conflictDescription, 'fictional-checking']
 let candidateDbEvidence = ''
 const bundlePath = join(dir,'trusted.json')
 const material = (kid,pair,notBefore=now-60,notAfter=now+600) => ({kid,alg:'RS256',
@@ -225,7 +227,7 @@ try {
     "SELECT public.candidate_scheduled_create('00000000-0000-4000-8000-000000000001','2035-01-19',10,'Invalid date',-400)"
   ]) assert.throws(()=>asApp(sql))
   await start(create)
-  const created = {id:'00000000-0000-4000-8000-000000000001', description:'No unauthorized save',
+  const created = {id:'00000000-0000-4000-8000-000000000001', description:conflictDescription,
     date:'2034-01-19',position:'10',delta:'-400'}
   assert.equal(await write({[header]:other},'POST','/scheduled',created),403)
   assert.equal(await write({[header]:''},'POST','/scheduled',created),403)
@@ -239,6 +241,13 @@ try {
     (SELECT count(*) FROM scheduled_entries WHERE id='${created.id}');`).trim()
   assert.equal(counts(),'0|0|0')
   const retryPage = await open()
+  const driftLogsBefore = dbLogs()
+  psql(`ALTER ROLE ${user} IN DATABASE easywind_synthetic SET log_statement = 'all';`)
+  assert.equal(await write({},'POST','/scheduled',created),503)
+  setupLogProfile()
+  assert.ok(!dbLogs().slice(driftLogsBefore.length).includes('fictional-checking'),
+    'Candidate account appeared under logging drift.')
+  assert.equal(counts(),'0|0|0')
   const createLogsBefore = dbLogs()
   const refused = await retryPage.evaluate(async body => {
     const response = await fetch('/scheduled',{method:'POST',
@@ -364,5 +373,5 @@ try {
   rmSync(dir,{recursive:true,force:true})
   const databaseOutput = dbLogs()
   assert.ok([...privateCanaries,'LOG-CANARY'].every(value=>!output.includes(value)
-    && !databaseOutput.includes(value)), 'Candidate canary appeared in captured logs.')
+    && (value === 'fictional-checking' || !databaseOutput.includes(value))), 'Candidate canary appeared in captured logs.')
 }
