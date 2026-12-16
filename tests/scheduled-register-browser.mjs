@@ -163,6 +163,10 @@ try {
   await apply()
   await waitOpening(opening)
   assert.equal(await nextPage.locator('#forecast').textContent(), projection)
+  const scope = 'Future scheduled items only. This is not verified spendable cash. ' +
+    'Scheduled entries on or before the close not included: 2. They may still be outstanding.'
+  assert.equal(await nextPage.locator('#forecast-scope').isVisible(), true)
+  assert.equal(await nextPage.locator('#forecast-scope').textContent(), scope)
   assert.deepEqual(await nextPage.locator('tbody tr td:nth-child(5)').allTextContents(),
     ['—','—','-$90,071,992,548,110.13','-$90,071,992,547,810.02','-$90,071,992,547,852.04'])
   const selectedUrl = new URL(nextPage.url())
@@ -174,6 +178,7 @@ try {
   await fresh.goto(server.url + '/' + selectedUrl.search)
   await fresh.locator('#opening-status').filter({hasText:opening}).waitFor()
   assert.equal(await fresh.locator('#forecast').textContent(), projection)
+  assert.equal(await fresh.locator('#forecast-scope').textContent(), scope)
   await fresh.goto(server.url + '/?statement=2034-01-16')
   await fresh.locator('#opening-status').filter({hasText:'Statement close unavailable'}).waitFor()
   assert.equal(await fresh.locator('#forecast').textContent(), '')
@@ -186,6 +191,7 @@ try {
   await fresh.getByRole('button', {name:'Apply opening'}).click()
   await fresh.locator('#opening-status').filter({hasText:'Statement close needs review'}).waitFor()
   assert.equal(await fresh.locator('#forecast').textContent(), '')
+  assert.equal(await fresh.locator('#forecast-scope').isVisible(), false)
   assert.deepEqual(await fresh.locator('tbody tr td:nth-child(5)').allTextContents(), Array(5).fill('—'))
   await fresh.getByLabel('Forecast opening').selectOption('')
   await fresh.getByRole('button', {name:'Apply opening'}).click()

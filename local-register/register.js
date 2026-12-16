@@ -7,12 +7,15 @@ const summary = document.querySelector('#forecast')
 const openingForm = document.querySelector('#opening-form')
 const openingChoice = document.querySelector('#opening-choice')
 const applyOpening = document.querySelector('#apply-opening')
+const scopeNote = document.querySelector('#forecast-scope')
 const openingStatus = document.querySelector('#opening-status')
 let selected = new URL(location.href).searchParams.get('statement') ?? ''
 const lockOpening = locked => { openingChoice.disabled = applyOpening.disabled = locked }
 function clearForecast(message) {
   openingStatus.textContent = message
   summary.textContent = ''
+  scopeNote.hidden = true
+  scopeNote.textContent = ''
   for (const row of table.rows) row.cells[4].textContent = '—'
 }
 openingForm.onsubmit = event => {
@@ -113,6 +116,11 @@ async function refresh() {
           ' · Forecast starts ' + nextDay :
         'Fictional sample opening $1,000.00 (not a verified statement close)'
       const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
+      const omitted = selected ? entries.filter(entry => entry.date <= selected).length : 0
+      scopeNote.textContent = selected ? 'Future scheduled items only. This is not verified spendable cash.' +
+        (omitted ? ' Scheduled entries on or before the close not included: ' + omitted +
+          '. They may still be outstanding.' : '') : ''
+      scopeNote.hidden = !selected
       summary.textContent = 'Ending ' + formatExactUsdCents(balance) +
         ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
     }

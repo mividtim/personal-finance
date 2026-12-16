@@ -42,4 +42,5 @@ PostgreSQL on apply, reload, and after confirmed saves. This is a snapshot, not
 a live feed: apply again or reload to pick up out-of-band ledger edits. A copied
 selection URL can be opened after restart; a bare URL starts in sample mode.
 Entries through the close remain editable but contribute nothing to the
-forecast. An unavailable or reviewed close never falls back to the sample.
+forecast. They may still be outstanding; the forecast does not infer that
+scheduled entries cleared just because their dates precede the cutoff. An unavailable or reviewed close never falls back to the sample.
