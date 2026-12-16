@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { candidateOwnerConfig } from './candidate-owner.mjs'
 import { candidateConfig } from './candidate-config.mjs'
 import { worksheetPreview } from './worksheet-preview.mjs'
+import { cardPayoffSummary } from './card-payoff-summary.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
 
 const exec = promisify(execFile)
@@ -46,6 +47,7 @@ const checkIntentRehearsal = !candidate && !owner && process.env.SCHEDULE_CHECK_
 const monthlyRehearsal = !candidate && !owner && process.env.SCHEDULE_MONTHLY_REHEARSAL === '1'
 const monthlyCreate = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_CREATE_REHEARSAL === '1'
 const monthlySkip = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_SKIP_REHEARSAL === '1'
+const cardPayoffRehearsal = !candidate && !owner && process.env.SCHEDULE_CARD_PAYOFF_REHEARSAL === '1'
 const monthlyLimit = 256
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
@@ -123,6 +125,20 @@ const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   (SELECT * FROM scheduled_entries WHERE account = :'account') AS e` : `read_scheduled_entries(:'account')`}`
 // The edit precheck shares the guarded bound path: it must not put even the
 // account literal in statement logs if a role setting drifts after startup.
+const payoffReadDb = {
+  async query(statement, [checking, transfer, cutoff]) {
+    const result = await sql(
+      "BEGIN READ ONLY;\nSELECT coalesce(jsonb_agg(to_jsonb(r)), '[]') FROM (" +
+      statement + String.raw`) r \bind :checking :transfer :cutoff
+\g
+COMMIT;
+`, {checking, transfer, cutoff}, true)
+    const [begin, rows, commit] = result.trim().split('\n')
+    if (begin !== 'BEGIN' || commit !== 'COMMIT') throw new Error()
+    return {rows:JSON.parse(rows)}
+  }
+}
+
 const read = () => candidate ?
   candidateSql(entryQuery.replace(":'account'", '$1') +
     " WHERE effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31'", ':account') :
@@ -271,6 +287,16 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && assets.has(assetPath) && !((candidate || owner) && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
       let content = await readFile(new URL(file, import.meta.url), 'utf8')
+      if (cardPayoffRehearsal && assetPath === '/') {
+        content = content.replace('<section id="worksheet-preview"', `<section id="card-payoff">
+          <h2>Fictional linked card payoff</h2>
+          <label><input type="checkbox"> Compare this approved date range with the fictional card payoff</label>
+          <p>Payment-only comparison from the checking close; not a change to the saved forecast.</p>
+          <p><output aria-live="polite"></output></p>
+          <ul></ul>
+        </section>
+        <section id="worksheet-preview"`)
+      }
       if (monthlySkip && assetPath === '/') {
         content = content.replace('<tbody id="entries"', '<tbody id="entries" data-monthly-skip-rehearsal')
       }
@@ -319,6 +345,7 @@ const server = createServer(async (req, res) => {
     if ((req.url === '/register-state' || req.url.startsWith('/register-state?')) && req.method === 'GET') {
       const params = new URL(req.url, origin()).searchParams
       const requested = params.get('statement') ?? ''
+      if (params.has('cardPayoff') && !cardPayoffRehearsal) return send(404, {error:'Not found.'})
       if (params.has('end')) {
         const end = params.get('end')
         const days = (calendarDay(end) - calendarDay(requested)) / 86400000
@@ -335,8 +362,16 @@ const server = createServer(async (req, res) => {
           snapshot.worksheet = worksheetPreview(appliedClose, end,
             cedarWorksheetRehearsal && params.get('worksheet') === 'auto')
         }
+        if (params.has('cardPayoff')) {
+          if (params.getAll('cardPayoff').length !== 1 || params.get('cardPayoff') !== '1') {
+            return send(400, {error:'Card payoff comparison unavailable.'})
+          }
+          snapshot.cardPayoff = appliedClose ?
+            await cardPayoffSummary(payoffReadDb, requested, end, appliedClose.balance) : null
+        }
         return send(200, snapshot)
       }
+      if (params.has('cardPayoff')) return send(404, {error:'Not found.'})
       const statement = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : ''
       return send(200, JSON.parse(await readRegister(statement)))
     }

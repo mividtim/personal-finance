@@ -21,6 +21,40 @@ const worksheetButton = worksheetPanel?.querySelector('button')
 const worksheetStatus = worksheetPanel?.querySelector('output')
 const worksheetRows = worksheetPanel?.querySelector('ul')
 const worksheetTable = worksheetPanel?.querySelector('table')
+const payoffPanel = document.querySelector('#card-payoff')
+const payoffOptIn = payoffPanel?.querySelector('input')
+const payoffOutput = payoffPanel?.querySelector('output')
+const payoffRows = payoffPanel?.querySelector('ul')
+let payoffGeneration = 0
+function clearPayoff() {
+  payoffGeneration++
+  payoffRows?.replaceChildren()
+  if (payoffOutput) payoffOutput.textContent = ''
+}
+if (payoffOptIn) {
+  payoffOptIn.checked = false
+  payoffOptIn.onchange = () => refresh().catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
+}
+function renderPayoff(value) {
+  if (!value) {
+    payoffOutput.textContent = 'Card payoff comparison unavailable for this approved cutoff.'
+    return
+  }
+  const money = cents => formatExactUsdCents(BigInt(cents))
+  const lines = [
+    'Booked ' + value.bookedDate + ': ' + money(value.bookedDelta) + ' already included in checking; not deducted again.',
+    'Approved checking at ' + value.cutoff + ': ' + money(value.opening) +
+      ' · Separate card liability: ' + money(value.openingDebt),
+    ...(value.planned ? ['Projected only ' + value.planned.date + ': ' + money(value.planned.delta) + ' from checking.'] : []),
+    'Payment-only comparison at ' + value.through + ': checking ' + money(value.projectedCash) +
+      ' · Separate projected card liability: ' + money(value.projectedDebt),
+  ]
+  for (const text of lines) {
+    const row = document.createElement('li')
+    row.textContent = text
+    payoffRows.append(row)
+  }
+}
 let rangeApplied = false
 function clearWorksheet() {
   if (!worksheetPanel) return
@@ -32,6 +66,7 @@ function clearWorksheet() {
   worksheetTable.hidden = true
 }
 function invalidateWorksheet() {
+  clearPayoff()
   if (monthlySkipRehearsal) for (const button of table.querySelectorAll('[data-monthly-occurrence] button')) {
     button.disabled = true
   }
@@ -83,12 +118,14 @@ if (rangeForm && hasRange()) {
 }
 const lockOpening = locked => {
   openingChoice.disabled = applyOpening.disabled = locked
+  if (payoffOptIn) payoffOptIn.disabled = locked
   if (rangeForm) for (const control of rangeForm.elements) {
     if (control !== savedCloseChoice) control.disabled = locked
   }
   if (savedCloseChoice) savedCloseChoice.disabled = locked || savedCloseChoice.options.length < 2
 }
 function clearForecast(message) {
+  clearPayoff()
   clearWorksheet()
   openingStatus.textContent = message
   summary.textContent = ''
@@ -153,6 +190,7 @@ function reset() {
 cancel.onclick = () => { reset(); statusLine.textContent = '' }
 
 async function refresh(compare = false) {
+  clearPayoff()
   clearWorksheet()
   let worksheetApplicable = false
   lockOpening(true)
@@ -160,7 +198,11 @@ async function refresh(compare = false) {
   // Clear verified figures before attempting to revalidate the database snapshot.
   if (selected || hasRange()) clearForecast('Checking statement close…')
   try {
+    const generation = payoffGeneration
+    const requestedPayoff = !!payoffOptIn?.checked && hasRange()
     const query = new URLSearchParams(params)
+    query.delete('cardPayoff') // URL alone never opts in.
+    if (requestedPayoff) query.set('cardPayoff', '1')
     if (compare) query.set('worksheet', 'auto')
     const response = await fetch('/register-state?' + query)
     if (hasRange() && response.status === 400) {
@@ -169,7 +211,7 @@ async function refresh(compare = false) {
       return
     }
     if (!response.ok) throw new Error('Read failed')
-    const {entries, closes, checks, worksheet, monthly} = await response.json()
+    const {entries, closes, checks, worksheet, monthly, cardPayoff} = await response.json()
     openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
     for (const close of closes) {
       openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
@@ -342,6 +384,13 @@ async function refresh(compare = false) {
         'Projection withheld: too many saved monthly debits. Apply a shorter range.' : review ? 'Projection withheld: review tracked checks before relying on projected balances.' :
         'Ending ' + formatExactUsdCents(balance) +
         ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
+    }
+    if (payoffOptIn?.checked) {
+      if (requestedPayoff && generation === payoffGeneration && valid && !review && monthly !== null) {
+        renderPayoff(cardPayoff)
+      } else if (!requestedPayoff || !valid || review || monthly === null) {
+        payoffOutput.textContent = 'Apply an eligible approved date range to compare the card payoff.'
+      }
     }
     if (worksheetPanel) {
       worksheetPanel.hidden = !hasRange()

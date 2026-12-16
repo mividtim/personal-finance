@@ -126,6 +126,7 @@ try {
     SCHEDULE_MONTHLY_REHEARSAL:'1',
     SCHEDULE_MONTHLY_CREATE_REHEARSAL:'1',
     SCHEDULE_MONTHLY_SKIP_REHEARSAL:'1',
+    SCHEDULE_CARD_PAYOFF_REHEARSAL:'1',
     SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
     MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
@@ -193,6 +194,7 @@ try {
   assert.equal(await write({},'POST','/statement-rehearsal/commit'),404)
   assert.equal(await write({},'GET','/statement-rehearsal.js'),404)
   assert.equal(await write({},'GET','/saved-statement-closes'),404)
+  assert.equal(await write({},'GET','/register-state?statement=2036-02-10&end=2036-02-11&cardPayoff=1'),404)
   assert.equal(await write({},'PUT','/scheduled',{...body,id:'outside-horizon'}),404)
   assert.equal(current(),'-125')
   // Exercise both diagnostic settings against the same disposable candidate.
