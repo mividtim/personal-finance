@@ -22,7 +22,7 @@ const cedar = {
       ['2034-03-01', 'Cedar Checking', 'Completed Cedar order', '-4.00', 'planned'],
       ['2034-03-02', 'Cedar Checking', 'Cedar planned supplies', '-12.34', 'planned'],
       ['2034-03-02', 'Cedar Checking', 'Cedar posted materials', '-7.89', 'posted'],
-      ['2034-03-03', 'Cedar Checking', 'Cedar planned refund', '+5.67', 'planned'],
+      ['2034-03-03', 'Cedar Checking', 'Cedar planned refund', '5.67', 'planned'],
       ['2034-03-03', 'Cedar Checking', 'Unconfirmed Cedar order', '-2.10', 'ambiguous'],
     ],
   },
