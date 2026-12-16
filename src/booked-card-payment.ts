@@ -1,7 +1,8 @@
+// @ts-ignore Node type stripping loads the source .ts extension; the repo's no-emit tsc does not enable it.
 import { projectCards } from './card-projection.ts'
 import type { Transfer } from './transfers.ts'
 
-type CardPeriod = Omit<Parameters<typeof projectCards>[0], 'checking'>
+type CardPeriod = Omit<Parameters<typeof projectCards>[0], 'checking'> & { currency: string }
 type CheckingBaseline = {
   accountId: string
   currency: string
@@ -49,7 +50,7 @@ export function projectCardsWithBookedPayment(input: Input) {
   const { checkingBaseline: baseline, cardPeriod, postedTransfers, confirmedLinks } = input
   exactId(baseline.accountId)
   if (typeof baseline.balance !== 'bigint' || !/^[A-Z]{3}$/.test(baseline.currency) ||
-      confirmedLinks.length !== 1) refuse()
+      cardPeriod.currency !== baseline.currency || confirmedLinks.length !== 1) refuse()
   const cutoff = day(baseline.cutoff)
   const opening = day(cardPeriod.openingDate)
   const through = day(cardPeriod.through)
