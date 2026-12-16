@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Synthetic bank replay</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f5f3ee; color: #202a25; font: 1rem/1.55 system-ui, sans-serif; }
+    main { width: min(72rem, calc(100% - 2rem)); margin: 3rem auto; }
+    h1, h2, h3, p { margin: 0 0 .65rem; }
+    h1 { font: 700 clamp(2.2rem, 6vw, 3.8rem)/1.05 Georgia, serif; }
+    h2 { font: 700 1.65rem Georgia, serif; }
+    header { max-width: 47rem; margin-bottom: 2rem; }
+    .connection { color: #305a47; font-weight: 700; }
+    section { margin-top: 1.5rem; padding: clamp(1rem, 3vw, 2rem); border: 1px solid #c9cdc3; border-radius: .75rem; background: #fff; }
+    .cash { padding: .8rem 1rem; background: #e9f1eb; border-radius: .4rem; font-weight: 700; }
+    .review { background: #fff3d6; border-left: .25rem solid #a05d10; padding: .8rem 1rem; }
+    article { margin-top: 1.4rem; }
+    article > p:last-child { margin-bottom: 0; }
+    details { margin-top: 1.5rem; }
+    summary { cursor: pointer; font-weight: 650; }
+    .table-scroll { overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    th, td { padding: .45rem .6rem; border-bottom: 1px solid #dedfd8; text-align: left; }
+    td.amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    :focus-visible { outline: 2px solid #305a47; outline-offset: 2px; }
+  </style>
+  <script src="sync-replay.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Synthetic bank replay</h1>
+      <p class="connection">Offline fixture · No bank connection</p>
+      <p>Each scenario starts with empty replay state. Counted cash movement is the sum of finalized postings by currency. Pending holds and review items have observed amounts and contribute zero to counted cash.</p>
+    </header>
+    <div id="replay"><p>The bundled replay could not be displayed.</p></div>
+  </main>
+  <script type="application/json" id="replay-snapshot">
+[
+  {
+    "id": "replacement",
+    "deliveries": [
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "leaf", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "posted", "id": "bloom", "label": "Cloud thimble final", "currency": "XTS", "minorUnits": "-9007199254740995", "pendingId": "twig"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "leaf", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "posted", "id": "bloom", "label": "Cloud thimble final", "currency": "XTS", "minorUnits": "-9007199254740995", "pendingId": "twig"}
+    ],
+    "pending": [
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "leaf", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"}
+    ],
+    "posted": [
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "posted", "id": "bloom", "label": "Cloud thimble final", "currency": "XTS", "minorUnits": "-9007199254740995", "pendingId": "twig"}
+    ],
+    "review": [],
+    "replacements": 1
+  },
+  {
+    "id": "ambiguous",
+    "deliveries": [
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "frond", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "seed", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "fern-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "pebble-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "drift", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740992"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "glint", "label": "Cloud thimble", "currency": "QZZ", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "wisp", "label": "Fog bobbin", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "posted", "id": "bloom", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "posted", "id": "bloom", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "frond", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "seed", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "fern-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "pebble-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "drift", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740992"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "glint", "label": "Cloud thimble", "currency": "QZZ", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "wisp", "label": "Fog bobbin", "currency": "XTS", "minorUnits": "-9007199254740993"}
+    ],
+    "pending": [
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "frond", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "seed", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "fern-moon", "account": "moss-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "pebble-pocket", "kind": "pending", "id": "twig", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "drift", "label": "Cloud thimble", "currency": "XTS", "minorUnits": "-9007199254740992"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "glint", "label": "Cloud thimble", "currency": "QZZ", "minorUnits": "-9007199254740993"},
+      {"source": "reed-moon", "account": "moss-pocket", "kind": "pending", "id": "wisp", "label": "Fog bobbin", "currency": "XTS", "minorUnits": "-9007199254740993"}
+    ],
+    "posted": [],
+    "review": [
+      {
+        "reason": "ambiguous-fallback",
+        "posted": {
+          "source": "reed-moon",
+          "account": "moss-pocket",
+          "kind": "posted",
+          "id": "bloom",
+          "label": "Cloud thimble",
+          "currency": "XTS",
+          "minorUnits": "-9007199254740993"
+        },
+        "candidateIds": [
+          "twig",
+          "frond",
+          "seed"
+        ]
+      }
+    ],
+    "replacements": 0
+  }
+]
+  </script>
+</body>
+</html>

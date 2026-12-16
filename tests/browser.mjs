@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {release} from 'node:os'
 import {checkForecastSnapshots} from './forecast-snapshot-browser.mjs'
+import {checkSyncReplay} from './sync-replay-browser.mjs'
 const browser = await chromium.launch()
 try {
   const page = await browser.newPage()
@@ -292,6 +293,7 @@ try {
     console.log('Restaurant browser evidence', execFileSync('git', ['rev-parse', 'HEAD'], {encoding:'utf8'}).trim(),
       process.platform, release(), process.version, 'Chromium', browser.version(), 'npm run verify', page.url())
   }
+  await checkSyncReplay(browser)
 } finally { await browser.close() }
 
 if (process.env.GITHUB_ACTIONS === 'true') await import('./webmcp-browser.mjs')
