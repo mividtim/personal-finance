@@ -352,7 +352,7 @@ const server = createServer(async (req, res) => {
       const identity = [data.workbook,data.sheet]
       if (Object.keys(data).sort().join(',') !== 'id,row,sheet,workbook' ||
           !identity.every(value => typeof value === 'string' && [...value].length >= 1 &&
-            [...value].length <= 120 && !/[\\u0000-\\u001f\\u007f]/.test(value)) ||
+            [...value].length <= 120 && !/[\u0000-\u001f\u007f]/.test(value)) ||
           !Number.isInteger(data.row) || data.row < 1 || data.row > 2147483647) {
         return send(400, {error:'Invalid posting identity.'})
       }
