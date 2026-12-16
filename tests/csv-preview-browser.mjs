@@ -125,6 +125,12 @@ try {
 
   const report = page.locator('#reconciliation-report')
   const account = page.getByLabel('CSV account')
+  const start = page.getByLabel('Statement start')
+  const end = page.getByLabel('Statement end')
+  async function period(first, last) {
+    await start.fill(first)
+    await end.fill(last)
+  }
   const opening = page.getByLabel('Opening balance')
   const expected = page.getByLabel('Expected closing balance')
   const generated = [
@@ -143,6 +149,7 @@ try {
     assert.equal(await opening.inputValue(), '')
     assert.equal(await expected.inputValue(), '')
     await account.selectOption('Demo Checking')
+    await period('2034-02-28', '2034-03-01')
     await opening.fill('1.00')
     await expected.fill(expectedBalance)
     await expectStatus(difference === '0' ? 'Balances match.' : 'Balances differ.')
@@ -196,8 +203,9 @@ try {
     '2034-03-01,Demo Checking,Late synthetic debit,-0.03',
     '2034-02-28,Demo Checking,Earlier synthetic credit,+0.10'
   ].join('\n')
-  async function checkpoints(initial, closing) {
+  async function checkpoints(initial, closing, first = '2034-02-28', last = '2034-03-01') {
     await account.selectOption('Demo Checking')
+    await period(first, last)
     await opening.fill(initial)
     await expected.fill(closing)
   }
@@ -276,6 +284,47 @@ try {
   ])
   assert.equal(await forecastRows(), rowsBefore)
   console.log('PER-56 alternate plan', JSON.stringify({ ...alternatePlan, projection: alternateProjection }))
+
+  await select(single + '\n2034-03-02,Demo Checking,Outside period,50.00')
+  await checkpoints('1.00', '1.07')
+  const statementEvidence = page.locator('#statement-evidence')
+  assert.equal(await statementEvidence.innerText(),
+    'Demo Checking · 2034-02-28 through 2034-03-01 (inclusive) · 2 included, 1 excluded (outside account or period).')
+  const boundaries = await statementEvidence.innerText()
+  assert.equal(await page.locator('#calculated').innerText(), '107')
+  assert.equal((await table()).length, 3)
+
+  await select(single)
+  await checkpoints('1.00', '1.07', '2034-02-28', '2034-03-03')
+  await chooseOriginal()
+  await run.click()
+  await isolated.waitFor()
+  const afterPosting = await page.locator('#csv-forecast-window').innerText()
+  assert.match(afterPosting, /Includes 2034-03-04 through 2034-03-17/)
+  await end.fill('2034-03-04')
+  await noForecast()
+  assert.equal(await report.isVisible(), false)
+  assert.equal(await opening.inputValue(), '')
+  assert.equal(await expected.inputValue(), '')
+  const refusals = []
+  for (const [first, last, message] of [
+    ['', '2034-03-01', 'Enter both statement dates.'],
+    ['10000-02-28', '10000-03-01', 'Enter valid statement dates in years 0001 through 9999.'],
+    ['2034-03-02', '2034-03-01', 'Statement start must be on or before statement end.'],
+    ['2034-03-04', '2034-03-05', 'No rows for this account in the statement period.']
+  ]) {
+    await period(first, last)
+    await opening.fill('1.00')
+    await expected.fill('1.07')
+    await expectStatus(message)
+    assert.equal(await report.isVisible(), false)
+    assert.equal(await plan.isDisabled(), true)
+    assert.equal(await run.isVisible(), false)
+    await noForecast()
+    refusals.push(message)
+  }
+  assert.match(await statementEvidence.innerText(), /0 included, 2 excluded/)
+  console.log('PER-59 statement period', JSON.stringify({ boundaries, afterPosting, refusals }))
 
   const advisory = page.getByRole('region', { name: 'Possible duplicate rows' })
   const duplicateRecords = page.locator('#duplicate-records li')
@@ -396,7 +445,7 @@ try {
   await noForecast()
   await select(header + '\n9999-12-17,Demo Checking,Zero,0.00')
   await expectStatus('1 valid, 0 invalid.')
-  await checkpoints('1.07', '1.07')
+  await checkpoints('1.07', '1.07', '9999-12-17', '9999-12-17')
   await plan.selectOption('alternate')
   await run.click()
   await isolated.waitFor()
@@ -418,7 +467,7 @@ try {
 
   await select(header + '\n9999-12-18,Demo Checking,Zero,0.00')
   await expectStatus('1 valid, 0 invalid.')
-  await checkpoints('0.00', '0.00')
+  await checkpoints('0.00', '0.00', '9999-12-18', '9999-12-18')
   await expectStatus('Forecast horizon exceeds the supported calendar range.')
   assert.equal(await run.isVisible(), false)
   await noForecast()

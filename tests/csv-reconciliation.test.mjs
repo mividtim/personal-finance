@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 const source = readFileSync(new URL('../web/csv-reconciliation.js', import.meta.url), 'utf8')
-const reconcile = runInNewContext(source + '\nreconcileCsv')
+const reconcileCsv = runInNewContext(source + '\nreconcileCsv')
+const reconcile = (...args) => reconcileCsv(...args, '2034-01-03', '2034-01-03')
 const row = (account, cents) => [2, '2034-01-03', account, 'Generated', cents]
 
 test('reconciles only the selected account and calculates signed cents independently', () => {
@@ -33,5 +34,19 @@ test('refuses partial imports, missing or unmatched accounts, and invalid assert
   for (const balance of ['', '0.1', '0.10\n', '1e1', '90071992547409.92']) {
     assert.match(reconcile(parsed, 'Checking', balance, '0.10').message, /Enter both balances/)
     assert.match(reconcile(parsed, 'Checking', '0.00', balance).message, /Enter both balances/)
+  }
+})
+
+test('refuses missing, nonexistent, reversed and empty statement periods', () => {
+  const parsed = { rows: [row('Checking', '10')] }
+  for (const [start, end, error] of [
+    ['', '2034-01-03', /both statement dates/],
+    ['2034-02-30', '2034-03-01', /valid statement dates/],
+    ['2034-01-04', '2034-01-03', /on or before/],
+    ['2034-01-04', '2034-01-05', /No rows/]
+  ]) {
+    const result = reconcileCsv(parsed, 'Checking', '0.00', '0.10', start, end)
+    assert.match(result.message, error)
+    assert.equal(result.calculated, undefined)
   }
 })
