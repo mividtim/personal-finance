@@ -32,6 +32,9 @@ function clearWorksheet() {
   worksheetTable.hidden = true
 }
 function invalidateWorksheet() {
+  if (monthlySkipRehearsal) for (const button of table.querySelectorAll('[data-monthly-occurrence] button')) {
+    button.disabled = true
+  }
   rangeApplied = false
   clearWorksheet()
 }
