@@ -2,7 +2,6 @@ import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
 
 const exec = promisify(execFile)
 const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
@@ -49,14 +48,15 @@ async function body(req) {
 
 function valid(v, edit) {
   if (!v || Object.keys(v).sort().join(',') !==
-      (edit ? 'date,delta,description,id,position' : 'date,delta,description,position')) return false
+      'date,delta,description,id,position') return false
   return typeof v.date === 'string' && /^2034-\d{2}-\d{2}$/.test(v.date) &&
     Number.isFinite(Date.parse(v.date)) && new Date(v.date).toISOString().slice(0,10) === v.date &&
     typeof v.description === 'string' && v.description.trim().length > 0 &&
     v.description.length <= 60 && !v.description.includes('\0') &&
     typeof v.position === 'string' && /^\d{1,6}$/.test(v.position) &&
     typeof v.delta === 'string' && /^-?\d{1,9}$/.test(v.delta) &&
-    (!edit || (typeof v.id === 'string' && /^[a-z0-9-]{1,64}$/.test(v.id)))
+    typeof v.id === 'string' && (edit ? /^[a-z0-9-]{1,64}$/ :
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/).test(v.id)
 }
 
 const server = createServer(async (req, res) => {
@@ -81,10 +81,13 @@ const server = createServer(async (req, res) => {
     const edit = req.method === 'PUT'
     const data = await body(req)
     if (!valid(data, edit)) return send(400, {error:'Invalid scheduled entry.'})
-    const operation = edit ? 'edit_scheduled_entry' : 'create_scheduled_entry'
-    await sql("SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');",
-      {...data, id: edit ? data.id : randomUUID()})
-    return send(200, {saved:true})
+    const operation = edit ? 'edit_scheduled_entry' : 'submit_scheduled_create'
+    const result = await sql(
+      "SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');", data)
+    if (edit) return send(200, {saved:true})
+    const receipt = JSON.parse(result)
+    return receipt.conflict ? send(409, {error:'Create ID already used for a different entry.'}) :
+      send(200, receipt)
   } catch {
     return send(503, {error:'Database operation could not be confirmed.'})
   }

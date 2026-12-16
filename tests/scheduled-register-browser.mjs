@@ -6,9 +6,9 @@ import { chromium } from 'playwright'
 const psql = query => execFileSync('psql', ['-XAtw', '-v','ON_ERROR_STOP=1', '-h','127.0.0.1',
   '-p', process.env.SCHEDULE_DB_PORT || '5432', '-U','postgres', '-d','easywind_synthetic', '-c', query],
   {encoding:'utf8', env:{...process.env, PGPASSWORD:'disposable-ci-only'}}).trim()
-const start = async () => {
+const start = async (port = '0') => {
   const app = spawn(process.execPath, ['local-register/server.mjs'], {
-    env:{...process.env, SCHEDULE_APP_PORT:'0'}, stdio:['ignore','pipe','inherit']})
+    env:{...process.env, SCHEDULE_APP_PORT:port}, stdio:['ignore','pipe','inherit']})
   try {
     const [line] = await Promise.race([
       once(app.stdout,'data', {signal:AbortSignal.timeout(5000)}),
@@ -81,6 +81,71 @@ try {
     rs.map(r => [...r.cells].slice(0,5).map(c => c.textContent)))
   assert.deepEqual(persisted, expected)
   assert.equal(await nextPage.locator('#forecast').textContent(), expectedSummary)
+  const requestBodies = []
+  let committed
+  const dropAfterCommit = async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    requestBodies.push(route.request().postDataJSON())
+    const resp = await route.fetch()
+    assert.equal(resp.status(), 200)
+    committed = await resp.json()
+    await route.abort('failed')
+  }
+  await nextPage.route('**/scheduled', dropAfterCommit)
+  await nextPage.getByLabel('Description').fill('Retry test bill')
+  await nextPage.getByLabel('Date', {exact:true}).fill('2034-01-17')
+  await nextPage.getByLabel('Signed amount ($)').fill('-42.01')
+  await nextPage.getByRole('button', {name:'Save new entry'}).click()
+  await nextPage.getByRole('status').filter({hasText:'Save not confirmed.'}).waitFor()
+  assert.equal(committed.entry.delta, '-4201')
+  assert.equal(await nextPage.locator('#forecast').textContent(), expectedSummary)
+  assert.equal(psql("SELECT count(*) FROM read_scheduled_entries('fictional-checking')"), '3')
+  assert.equal(await nextPage.getByLabel('Description').isDisabled(), true)
+  await nextPage.unroute('**/scheduled', dropAfterCommit)
+  const beforeRetryPid = server.app.pid
+  const beforeRetryUrl = server.url
+  await stop(server.app)
+  server = await start(new URL(beforeRetryUrl).port)
+  assert.notEqual(server.app.pid, beforeRetryPid)
+  assert.equal(server.url, beforeRetryUrl)
+  await nextPage.reload()
+  await nextPage.getByRole('button', {name:'Edit Retry test bill'}).waitFor()
+  const postCommitForecast = 'Ending $557.98 · Low $299.88 · Below reserve'
+  assert.equal(await nextPage.locator('#forecast').textContent(), postCommitForecast)
+  const retryResponse = nextPage.waitForResponse(r => r.url().endsWith('/scheduled') && r.request().method() === 'POST')
+  await nextPage.getByRole('button', {name:'Retry same save'}).click()
+  const replay = await retryResponse
+  assert.deepEqual(replay.request().postDataJSON(), requestBodies[0])
+  assert.deepEqual(await replay.json(), committed)
+  await nextPage.getByRole('status').filter({hasText:'Saved to the database.'}).waitFor()
+  const post = data => nextPage.evaluate(async data => {
+    const r = await fetch('/scheduled', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data)})
+    return {status:r.status, data:await r.json()}
+  }, data)
+  assert.deepEqual(await post(requestBodies[0]), {status:200, data:committed})
+  assert.equal((await post({...requestBodies[0], delta:'-9999'})).status, 409)
+  const id = committed.entry.id
+  assert.match(id, /^[a-f0-9-]{36}$/)
+  assert.equal(psql(`SELECT submit_scheduled_create('fictional-other', '${id}', '2034-01-17', 10, 'Other account', 123)->'entry'->>'delta'`), '123')
+  assert.deepEqual(await post(requestBodies[0]), {status:200, data:committed})
+  assert.equal(psql(`SELECT delta FROM read_scheduled_entries('fictional-other') WHERE id='${id}'`), '123')
+  assert.equal(psql(`SELECT delta FROM read_scheduled_entries('fictional-checking') WHERE id='${id}'`), '-4201')
+  await nextPage.reload()
+  await nextPage.getByRole('button', {name:'Edit Retry test bill'}).waitFor()
+  assert.equal(await nextPage.locator('tbody tr').count(), 3)
+  assert.equal(await nextPage.locator('#forecast').textContent(), postCommitForecast)
+  assert.equal(psql("SELECT count(*) FROM read_scheduled_entries('fictional-checking')"), '3')
+  await nextPage.getByRole('button', {name:'Edit Retry test bill'}).click()
+  await nextPage.getByLabel('Signed amount ($)').fill('-42.02')
+  await nextPage.getByRole('button', {name:'Save changes'}).click()
+  await nextPage.getByRole('status').filter({hasText:'Saved to the database.'}).waitFor()
+  assert.deepEqual(await post(requestBodies[0]), {status:200, data:committed})
+  assert.equal(psql(`SELECT delta FROM read_scheduled_entries('fictional-checking') WHERE id='${id}'`), '-4202')
+  console.log(JSON.stringify({revision:process.env.GITHUB_SHA, node:process.version, chromium:browser.version(),
+    lostResponseAfterCommit:true, freshAppProcess:true, sameCreatePayload:true, conflictStatus:409,
+    rowsAfterRetry:3, forecastAfterRetry:postCommitForecast, separateAccountDelta:'123',
+    originalReceiptDelta:'-4201', editedRowDelta:'-4202'}))
   console.log('Chromium + PostgreSQL: create/edit; cents, tied order, and forecast survived a fresh app/browser; DB rejected save retained saved state; other account excluded and unchanged.')
 } finally {
   await browser.close()
