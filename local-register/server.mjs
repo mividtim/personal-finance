@@ -138,8 +138,9 @@ const server = createServer(async (req, res) => {
       if (candidate && assetPath === '/') {
         content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
           .replace('<script src="/statement-rehearsal.js"></script>', '')
-          .replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
-          .replace('Local PostgreSQL test only.', 'Synthetic signed-owner edit-only rehearsal.')
+          .replace('Local PostgreSQL test only.', candidate.create ?
+            'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
+        if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
       }
       return send(200, content, mime + '; charset=utf-8')
     }
@@ -154,18 +155,19 @@ const server = createServer(async (req, res) => {
     }
     if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
     if (req.method === 'GET') return send(200, JSON.parse(await read()))
-    if (!(candidate ? ['PUT'] : ['POST', 'PUT']).includes(req.method)) return send(405, {error:'Method not allowed.'})
+    if (!(candidate && !candidate.create ? ['PUT'] : ['POST', 'PUT']).includes(req.method)) return send(405, {error:'Method not allowed.'})
     if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== (candidate?.writeOrigin ?? origin()) || req.headers['content-type'] !== 'application/json') {
       return send(403, {error:'Use the local register to save.'})
     }
     const edit = req.method === 'PUT'
     const data = await body(req)
     if (!valid(data, edit)) return send(400, {error:'Invalid scheduled entry.'})
-    if (candidate && !JSON.parse(await read()).some(entry => entry.id === data.id)) {
+    if (candidate && edit && !JSON.parse(await read()).some(entry => entry.id === data.id)) {
       return send(404, {error:'Candidate entry not found.'})
     }
     const operation = edit ? 'edit_scheduled_entry' : 'submit_scheduled_create'
-    const result = await sql(
+    const result = await sql(candidate && !edit ?
+      "SELECT public.candidate_scheduled_create(:'id', :'date', :'position', :'description', :'delta');" :
       "SELECT " + operation + "(:'account', :'id', :'date', :'position', :'description', :'delta');", data)
     if (edit) return send(200, {saved:true})
     const receipt = JSON.parse(result)
@@ -186,6 +188,21 @@ if (candidate) {
       AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
       FROM pg_roles AS r WHERE rolname = current_user;`)
     if (allowed.trim() !== 't') throw new Error()
+    if (candidate.create) {
+      const capability = await sql(`SELECT has_function_privilege(current_user,
+        'public.candidate_scheduled_create(text,date,bigint,text,bigint)', 'EXECUTE')
+        AND NOT has_function_privilege(current_user,
+          'public.submit_scheduled_create(text,text,date,bigint,text,bigint)', 'EXECUTE')
+        AND NOT has_function_privilege(current_user,
+          'public.create_scheduled_entry(text,text,date,bigint,text,bigint)', 'EXECUTE')
+        AND NOT has_any_column_privilege(current_user, 'public.workbook_entries', 'SELECT,INSERT,UPDATE')
+        AND NOT has_table_privilege(current_user, 'public.workbook_entries', 'DELETE')
+        AND NOT has_any_column_privilege(current_user, 'public.scheduled_entries', 'INSERT')
+        AND NOT has_table_privilege(current_user, 'public.scheduled_entries', 'DELETE')
+        AND NOT has_any_column_privilege(current_user, 'public.scheduled_create_receipts', 'SELECT,INSERT,UPDATE')
+        AND NOT has_table_privilege(current_user, 'public.scheduled_create_receipts', 'DELETE');`)
+      if (capability.trim() !== 't') throw new Error()
+    }
     await readRegister('')
   } catch {
     throw new Error('Candidate database connection or role rejected.')

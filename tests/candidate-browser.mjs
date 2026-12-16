@@ -23,6 +23,7 @@ psql(`CREATE ROLE ${user} LOGIN PASSWORD '${password}';
   ` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user)
   .replace("USING (account = 'fictional-checking');",
     "USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');"))
+const asApp = query => psql(`SET ROLE ${user}; ${query}`)
 const current = () => psql("SELECT delta FROM scheduled_entries WHERE id='candidate-edit';").trim()
 const keys = generateKeyPairSync('rsa',{modulusLength:2048})
 const cfg = {issuer:'https://fixture-access.example',audience:'candidate',ownerSubject:'owner',
@@ -38,7 +39,7 @@ const token = subject => {
 const owner = token('owner'), other = token('non-owner')
 const header = 'cf-access-jwt-assertion', localHost = '127.0.0.1:4180'
 const dir = mkdtempSync(join(tmpdir(),'candidate-test-'))
-let browser, app, target, proxy, output = ''
+let browser, app, target, proxy, dropped = false, dropNext = false, output = ''
 try {
   const cert = join(dir,'cert.pem'), key = join(dir,'key.pem')
   execFileSync('openssl',['req','-x509','-nodes','-newkey','rsa:2048','-days','1',
@@ -46,6 +47,14 @@ try {
   proxy = createServer({key:readFileSync(key),cert:readFileSync(cert)}, (incoming,res) => {
     const forward = request(target+incoming.url,{method:incoming.method,
       headers:{...incoming.headers,host:localHost,[header]:owner}}, upstream => {
+      if (dropNext && incoming.method === 'POST' && incoming.url === '/scheduled' && upstream.statusCode === 200) {
+        dropNext = false
+        dropped = true
+        upstream.resume()
+        res.writeHead(503)
+        res.end()
+        return
+      }
       res.writeHead(upstream.statusCode,upstream.headers)
       upstream.pipe(res)
     })
@@ -78,8 +87,11 @@ try {
   psql(`ALTER ROLE ${user} CREATEROLE;`)
   refuse({})
   psql(`ALTER ROLE ${user} NOCREATEROLE;`)
-  const start = async () => {
-    app = spawn(process.execPath,cmd,{env:{...env,...candidate},stdio:['ignore','pipe','pipe']})
+  const create = {SCHEDULE_CANDIDATE_CREATE:'1'}
+  refuse(create)
+  refuse({SCHEDULE_CANDIDATE_CREATE:'yes'})
+  const start = async (extra = {}) => {
+    app = spawn(process.execPath,cmd,{env:{...env,...candidate,...extra},stdio:['ignore','pipe','pipe']})
     app.stderr.on('data',chunk=>{output+=chunk})
     const [line] = await once(app.stdout,'data',{signal:AbortSignal.timeout(8000)})
     target = String(line).trim()
@@ -133,7 +145,59 @@ try {
   assert.equal(await reopened.getByText('Outside horizon',{exact:true}).count(),0)
   assert.equal(await reopened.getByText('Other account only',{exact:true}).count(),0)
   assert.equal(await reopened.locator('#statement-rehearsal').count(),0)
-  console.log('Candidate startup refusals, denied writes, HTTPS Chromium edit, restricted scope and fresh process persistence verified.')
+  await reopened.close()
+  await stop()
+
+  psql(readFileSync('tests/candidate-create-role.sql','utf8'))
+  const direct = "('fictional-checking','00000000-0000-4000-8000-000000000001','2034-01-19',10,'Synthetic database check',-400)"
+  for (const sql of [
+    'INSERT INTO public.scheduled_entries VALUES '+direct,
+    'DELETE FROM public.scheduled_entries',
+    "INSERT INTO public.scheduled_create_receipts VALUES ('fictional-checking','x','{}')",
+    'SELECT original FROM public.scheduled_create_receipts',
+    'SELECT * FROM public.workbook_entries',
+    'SELECT public.submit_scheduled_create'+direct,
+    "SELECT public.candidate_scheduled_create('00000000-0000-4000-8000-000000000001','2035-01-19',10,'Invalid date',-400)"
+  ]) assert.throws(()=>asApp(sql))
+  await start(create)
+  const created = {id:'00000000-0000-4000-8000-000000000001', description:'No unauthorized save',
+    date:'2034-01-19',position:'10',delta:'-400'}
+  assert.equal(await write({[header]:other},'POST','/scheduled',created),403)
+  assert.equal(await write({[header]:''},'POST','/scheduled',created),403)
+  assert.equal(await write({Origin:target},'POST','/scheduled',created),403)
+  assert.equal(await write({},'POST','/scheduled',{...created,account:'other-checking'}),400)
+  assert.equal(await write({},'POST','/statement-rehearsal/commit',created),404)
+  const counts = () => psql(`SELECT
+    (SELECT count(*) FROM scheduled_entries WHERE description='Candidate retry bill'),
+    (SELECT count(*) FROM scheduled_create_receipts WHERE account='fictional-checking'
+      AND original->>'description'='Candidate retry bill'),
+    (SELECT count(*) FROM scheduled_entries WHERE id='${created.id}');`).trim()
+  assert.equal(counts(),'0|0|0')
+  const retryPage = await open()
+  await retryPage.locator('[name=date]').fill('2034-01-19')
+  await retryPage.locator('[name=description]').fill('Candidate retry bill')
+  await retryPage.locator('[name=amount]').fill('-4.00')
+  dropNext = true
+  await retryPage.getByRole('button',{name:'Save new entry'}).click()
+  await retryPage.getByText(/Save not confirmed/).waitFor()
+  assert.equal(dropped,true)
+  assert.equal(await retryPage.locator('[name=amount]').isDisabled(),true)
+  assert.equal(counts(),'1|1|0')
+  const retryId = await retryPage.evaluate(() =>
+    JSON.parse(sessionStorage.getItem('scheduled-create:fictional-checking')).id)
+  await stop()
+  await start(create)
+  await retryPage.reload()
+  await retryPage.getByRole('button',{name:'Retry same save'}).click()
+  await retryPage.getByText('Saved to the database.',{exact:true}).waitFor()
+  assert.equal(await retryPage.getByText('Candidate retry bill',{exact:true}).count(),1)
+  assert.equal(await retryPage.locator('[name=amount]').isEnabled(),true)
+  assert.equal(await write({},'POST','/scheduled',{...created,id:retryId}),409)
+  assert.equal(counts(),'1|1|0')
+  const fresh = await open()
+  await fresh.getByText('Candidate retry bill',{exact:true}).waitFor()
+  assert.equal(await fresh.locator('#statement-rehearsal').count(),0)
+  console.log('Candidate HTTPS Chromium edit, restricted create, lost response, field lock, fresh-process replay, conflict, and direct-write denials verified.')
 } finally {
   await browser?.close()
   if (app && app.exitCode === null && app.signalCode === null) app.kill()
