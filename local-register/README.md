@@ -202,3 +202,12 @@ Use **Apply opening** to return to the original fixture horizon. No date range
 changes the schedule write policy or enables stateful reads on the static demo.
 The signed-owner candidate still uses its fixed 2034 scope; it does not accept
 custom ranges.
+
+## Optional cancellation rehearsal
+
+Apply `db/007-scheduled-cancellation.sql` to the disposable synthetic database and
+set `SCHEDULE_CANCELLATION_REHEARSAL=1` when starting its loopback register. Keep
+this setting on when reopening the same rehearsal database. The saved table keeps
+cancelled payments in place for restoration, but excludes their effects from the
+forecast. Tracked checks are not eligible. The signed-owner candidate does not
+expose this route or its controls, even when the rehearsal flag is set.

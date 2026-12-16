@@ -113,6 +113,7 @@ function applyForecast(next) {
   refresh().catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
 }
 let editing = null
+let changingCancellation = false
 const pendingKey = 'scheduled-create:fictional-checking'
 let pending = null
 const fields = Array.from(form.querySelectorAll('input'))
@@ -225,7 +226,7 @@ async function refresh(compare = false) {
       edit.textContent = 'Edit'
       edit.setAttribute('aria-label', 'Edit ' + entry.description)
       edit.onclick = () => {
-        if (save.disabled || pending) return
+        if (save.disabled || pending || changingCancellation) return
         editing = entry.id
         form.elements.date.value = entry.date
         form.elements.position.value = entry.position
@@ -287,7 +288,8 @@ async function refresh(compare = false) {
 }
 
 async function changeCancellation(entry, cancelled) {
-  if (save.disabled || pending || editing) return
+  if (save.disabled || pending || editing || changingCancellation) return
+  changingCancellation = true
   save.disabled = true
   lockOpening(true)
   if (worksheetButton) worksheetButton.disabled = true
@@ -311,6 +313,8 @@ async function changeCancellation(entry, cancelled) {
     table.replaceChildren()
     clearForecast('Payment status is unavailable. Reopen the register to check.')
     statusLine.textContent = 'Change not confirmed in the register. Reopen it before trying again.'
+  } finally {
+    changingCancellation = false
   }
 }
 
@@ -361,7 +365,7 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
 
 form.onsubmit = async event => {
   event.preventDefault()
-  if (save.disabled || (editOnly && !editing)) return
+  if (save.disabled || changingCancellation || (editOnly && !editing)) return
   let data = pending
   if (!data) {
     data = Object.fromEntries(new FormData(form))

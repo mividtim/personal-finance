@@ -121,6 +121,7 @@ try {
   install(initial)
   const {issuer,audience,ownerSubject} = cfg
   const env = {PATH:process.env.PATH,SCHEDULE_APP_PORT:'0',SCHEDULE_GATEWAY_OWNER:'1',
+    SCHEDULE_CANCELLATION_REHEARSAL:'1',
     SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
     MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
@@ -229,6 +230,10 @@ try {
   assert.equal(await reopened.getByText('Outside horizon',{exact:true}).count(),0)
   assert.equal(await reopened.getByText('Other account only',{exact:true}).count(),0)
   assert.equal(await reopened.locator('#statement-rehearsal').count(),0)
+  assert.equal(await reopened.locator('[data-cancellation-rehearsal]').count(),0)
+  assert.equal(await reopened.getByRole('button',{name:/^(Cancel|Restore) payment/}).count(),0)
+  assert.equal(await write({},'PUT','/scheduled/cancellation',{id:'candidate-entry',cancelled:true}),404)
+  console.log('Signed-owner candidate: cancellation route and controls unavailable with the rehearsal flag on.')
   assert.equal(await reopened.locator('#worksheet-preview').count(),0)
   assert.equal(await write({},'GET','/register-state?statement=2034-12-30&end=2035-01-02&worksheet=paper-harbor'),400)
   console.log('Signed candidate: fictional worksheet panel absent and worksheet range request refused.')

@@ -474,6 +474,76 @@ try {
   console.log(JSON.stringify({revision, juneOpening, outstandingAndMatched:checkForecast,
     assumedOn:'2034-07-03', postedOn:'2034-07-02', priorPostedDebitExcluded:true,
     ambiguousPostingWithheld:true, expiredAssumptionWithheld:true, replayAndFreshApp:true}))
+  if (process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1') {
+    const urlPath = '/?statement=2034-12-30&end=2035-01-02'
+    const payment = await browser.newPage()
+    const post = (pg, id, cancelled) => pg.evaluate(async ({id,cancelled}) => {
+      const response = await fetch('/scheduled/cancellation', {method:'PUT',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({id,cancelled})})
+      return [response.status, await response.json()]
+    }, {id,cancelled})
+    const history = () => psql(`SELECT md5(jsonb_build_array(
+      (SELECT jsonb_agg(to_jsonb(w) ORDER BY to_jsonb(w)) FROM workbook_entries w),
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY to_jsonb(c)) FROM checkpoints c),
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM scheduled_create_receipts r),
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY to_jsonb(e)) FROM scheduled_entries e WHERE id <> 'winter-bill')
+    )::text)`)
+    const unchanged = history()
+    const bill = pg => pg.locator('#entries tr').filter({hasText:'December scheduled bill'})
+    const action = (pg, verb) => bill(pg).getByRole('button', {name:verb + ' payment: December scheduled bill'})
+    const status = pg => pg.locator('#status')
+    const forecast = pg => pg.locator('#forecast').textContent()
+    const cancelledProjection = 'Ending $1,000.07 · Low $970.03 · On target'
+    await payment.goto(server.url + urlPath)
+    await action(payment,'Cancel').waitFor()
+    assert.equal(await forecast(payment), rangeProjection)
+    assert.equal(await payment.getByRole('button', {name:/Cancel payment: (December matched|January outstanding)/}).count(), 0)
+    assert.deepEqual(await post(payment,'winter-matched',true), [409,{error:'Tracked checks cannot be cancelled or restored here.'}])
+    assert.deepEqual(await post(payment,'winter-outstanding',false), [409,{error:'Tracked checks cannot be cancelled or restored here.'}])
+    assert.deepEqual(await post(payment,'winter-other',true), [404,{error:'Scheduled entry not found in this checking account.'}])
+    assert.equal(await forecast(payment), rangeProjection)
+    await action(payment,'Cancel').click()
+    await status(payment).filter({hasText:'Payment cancelled.'}).waitFor()
+    assert.equal(await forecast(payment), cancelledProjection)
+    assert.deepEqual((await bill(payment).locator('td').allTextContents()).slice(0,5),
+      ['2034-12-31','1','December scheduled bill (Cancelled)','-$100.02','—'])
+    assert.equal(await bill(payment).getByRole('button',{name:/^Edit/}).count(),0)
+    const priorPid = server.app.pid
+    await stop(server.app)
+    server = await start()
+    assert.notEqual(server.app.pid, priorPid)
+    const reopened = await browser.newPage()
+    await reopened.goto(server.url + urlPath)
+    await action(reopened,'Restore').waitFor()
+    assert.equal(await forecast(reopened), cancelledProjection)
+    await action(reopened,'Restore').click()
+    await status(reopened).filter({hasText:'Payment restored.'}).waitFor()
+    assert.equal(await forecast(reopened), rangeProjection)
+    assert.deepEqual((await bill(reopened).locator('td').allTextContents()).slice(0,5),
+      ['2034-12-31','1','December scheduled bill','-$100.02','$890.04'])
+    const dropped = async route => {
+      const response = await route.fetch()
+      assert.equal(response.status(),200)
+      await route.abort()
+    }
+    await reopened.route('**/scheduled/cancellation', dropped)
+    await action(reopened,'Cancel').click()
+    await status(reopened).filter({hasText:'Change not confirmed.'}).waitFor()
+    await action(reopened,'Restore').waitFor()
+    assert.equal(await forecast(reopened), cancelledProjection)
+    await reopened.unroute('**/scheduled/cancellation', dropped)
+    await action(reopened,'Restore').click()
+    await status(reopened).filter({hasText:'Payment restored.'}).waitFor()
+    await reopened.reload()
+    await action(reopened,'Cancel').waitFor()
+    assert.equal(await forecast(reopened), rangeProjection)
+    assert.equal(history(),unchanged)
+    console.log(JSON.stringify({revision, node:process.version, chromium:browser.version(),
+      cancellation:{opening:100007, payment:-10002, initialAndRestored:{ending:90005,low:87001},
+        cancelled:{ending:100007,low:97003}, originalOrder:1, freshAppAndContext:true,
+        trackedAndOtherAccountRefused:true, lostResponseRefetchedWithoutSuccess:true,
+        otherSchedulePostingsCheckpointsAndReceiptsUnchanged:true}}))
+  }
   console.log('Chromium + PostgreSQL: create/edit; cents, tied order, and forecast survived a fresh app/browser; DB rejected save retained saved state; other account excluded and unchanged.')
 } finally {
   await browser.close()
