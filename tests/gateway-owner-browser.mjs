@@ -78,6 +78,10 @@ try {
   browser = await chromium.launch()
   const page = await browser.newPage({extraHTTPHeaders:{[name]:owner}})
   assert.equal((await page.goto(url)).status(),200)
+  assert.equal(await page.locator('#rehearsal-fixture').count(),0)
+  for (const [path,options] of routes.filter(([path]) => path.startsWith('/statement-rehearsal'))) {
+    assert.equal((await request(path,options,{Origin:url})).status,404,path)
+  }
   const state = await page.evaluate(async draft => {
     const read = async () => {
       const res = await fetch('/scheduled')
