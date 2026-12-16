@@ -1,0 +1,109 @@
+name: fictional checking lifecycle
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  fictional-checking-cycle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Rehearse Cedar lifecycle without publishing private diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d)"
+          container=easywind-cycle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true; rm -rf -- "$private" >/dev/null 2>&1 || true' EXIT
+          run_private() {
+            local output="$1"
+            shift
+            "$@" >"$output" 2>&1
+          }
+          scan() {
+            grep -aFq -e 'Cedar cycle private failure probe' -e 'Demo reimbursement' -e 'Demo groceries' \
+              -e 'Demo transit pass' -e 'Cedar cycle check' -e 'Cedar cycle posting' -e 'Cedar planned supplies' \
+              -e 'cedar-walkthrough-v1' "$@"
+          }
+          # Prove the same output capture handles both streams on a nonzero exit,
+          # and that the quiet scanner detects the injected diagnostic.
+          probe_status=0
+          marker='Cedar cycle private failure probe'
+          run_private "$private/probe" bash -c 'printf "%s%s\n" "$1" " stdout"; printf "%s%s\n" "$1" " stderr" >&2; exit 7' probe "$marker" || probe_status=$?
+          if [[ "$probe_status" != 7 ]] || ! scan "$private/probe" ||
+            ! grep -aFq 'private failure probe stdout' "$private/probe" ||
+            ! grep -aFq 'private failure probe stderr' "$private/probe"; then
+            echo 'Private diagnostic capture self-test failed; output withheld.'
+            exit 1
+          fi
+          if ! run_private "$private/start" docker run --rm -d --name "$container" -p 127.0.0.1::5432 \
+            -e POSTGRES_DB=easywind_synthetic -e POSTGRES_PASSWORD=disposable-ci-only postgres:16.10-bookworm; then
+            echo 'Could not start disposable lifecycle database; output withheld.'
+            exit 1
+          fi
+          mapping="$(docker port "$container" 5432/tcp 2>/dev/null || true)"
+          if [[ ! "$mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]]; then
+            echo 'Could not confirm lifecycle database loopback port; output withheld.'
+            exit 1
+          fi
+          export SCHEDULE_DB_PORT="${BASH_REMATCH[1]}"
+          export PGPASSWORD=disposable-ci-only
+          export REHEARSAL_PRIVATE_APP_LOG="$private/app"
+          : >"$private/app"
+          : >"$private/harness"
+          for _ in {1..60}; do
+            if pg_isready -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          setup_status=0
+          run_private "$private/setup" psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql \
+            -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql \
+            -f db/007-scheduled-cancellation.sql -f local-register/fixtures.sql || setup_status=$?
+          harness_status=0
+          if [[ "$setup_status" == 0 ]]; then
+            run_private "$private/harness" node tests/fictional-checking-cycle-browser.mjs || harness_status=$?
+          fi
+          # Always collect and scan after fixture setup or browser failure. Docker
+          # logs include both streams and are never handled by service teardown.
+          logs_status=0
+          run_private "$private/postgres" docker logs "$container" || logs_status=$?
+          scan_status=0
+          scan "$private/setup" "$private/postgres" "$private/app" "$private/harness" || scan_status=$?
+          if [[ "$setup_status" != 0 || "$harness_status" != 0 || "$logs_status" != 0 || "$scan_status" != 1 ]] ||
+            ! grep -aFq 'database system is ready to accept connections' "$private/postgres"; then
+            echo 'Fictional lifecycle or private-log assertions failed; raw output withheld.'
+            exit 1
+          fi
+          # Emit only allowlisted environment fields; never echo a captured line.
+          if ! node --input-type=module - "$private/harness" "$(git rev-parse HEAD)" 2>/dev/null <<'JS'
+          import assert from 'node:assert/strict'
+          import {readFileSync} from 'node:fs'
+          const [path, revision] = process.argv.slice(2)
+          const result = JSON.parse(readFileSync(path,'utf8').trim())
+          assert.match(revision,/^[a-f0-9]{40}$/)
+          assert.equal(result.revision,revision)
+          assert.match(result.node,/^v[0-9]+\.[0-9]+\.[0-9]+$/)
+          assert.match(result.chromium,/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)
+          assert.match(result.postgres,/^[0-9]+\.[0-9]+ \(Debian [0-9A-Za-z.+~-]+\)$/)
+          console.log('Verified revision %s; Node %s; Chromium %s; PostgreSQL %s.',
+            revision,result.node,result.chromium,result.postgres)
+          JS
+          then
+            echo 'Could not validate the sanitized lifecycle evidence; raw output withheld.'
+            exit 1
+          fi
+          echo 'Verified 255000-cent approved Cedar close, 3 imported rows, replay added none, and mismatch refused without writes.'
+          echo 'Verified 2 read-only staged payments, ending 254333 cents / low 253766 cents before the check.'
+          echo 'Verified March 7 estimated to March 6 posted, one charge, 242499-cent saved ending/low and 241832-cent staged ending/low.'
+          echo 'Verified fresh app/browser persistence, cleared preview until explicit reload, unchanged other account, and absence of fixture log markers.'
+          echo 'Verified both streams of a controlled nonzero command were captured privately and the sentinel was detected.'
