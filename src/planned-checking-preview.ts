@@ -1,3 +1,4 @@
+// @ts-expect-error Node runs the TypeScript sources directly; the no-emit CI command omits allowImportingTsExtensions.
 import { normalizeWorksheet } from './workbook-import.ts'
 
 const sheet = 'Paper Harbor Schedule'
