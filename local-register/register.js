@@ -9,11 +9,15 @@ const openingChoice = document.querySelector('#opening-choice')
 const applyOpening = document.querySelector('#apply-opening')
 const scopeNote = document.querySelector('#forecast-scope')
 const openingStatus = document.querySelector('#opening-status')
+const checkDetails = document.querySelector('#check-details')
+const checkList = document.querySelector('#check-list')
 let selected = new URL(location.href).searchParams.get('statement') ?? ''
 const lockOpening = locked => { openingChoice.disabled = applyOpening.disabled = locked }
 function clearForecast(message) {
   openingStatus.textContent = message
   summary.textContent = ''
+  checkDetails.hidden = true
+  checkList.replaceChildren()
   scopeNote.hidden = true
   scopeNote.textContent = ''
   for (const row of table.rows) row.cells[4].textContent = '—'
@@ -62,9 +66,9 @@ async function refresh() {
   // Clear verified figures before attempting to revalidate the database snapshot.
   if (selected) clearForecast('Checking statement close…')
   try {
-    const response = await fetch('/register-state')
+    const response = await fetch('/register-state?' + new URLSearchParams({statement: selected}))
     if (!response.ok) throw new Error('Read failed')
-    const {entries, closes} = await response.json()
+    const {entries, closes, checks} = await response.json()
     openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
     for (const close of closes) {
       openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
@@ -75,15 +79,54 @@ async function refresh() {
     const valid = !selected || (checkpoint && checkpoint.balance !== null)
     const opening = !selected ? 100000n : valid ? BigInt(checkpoint.balance) : null
     let balance = opening, minimum = opening
-    const rows = entries.map(entry => {
-      // The approved close covers its whole day; same-day commitments are excluded.
-      const included = valid && (!selected || entry.date > selected)
+    const tracked = new Map(checks.filter(check => check.id !== null).map(check => [check.id, check]))
+    const review = checks.some(check => ['unresolved-posting', 'assumption-needs-review'].includes(check.state))
+    const descriptions = new Map(entries.map(entry => [entry.id, entry.description]))
+    const checkLabels = {
+      outstanding: 'Outstanding',
+      posted: 'Matched and posted',
+      'posted-in-close': 'Matched and posted in statement close',
+      'assumption-needs-review': 'Needs review: clearing assumption on or before close',
+      'unresolved-posting': 'Needs review: unmatched check posting',
+    }
+    checkList.replaceChildren(...checks.map(check => {
+      const item = document.createElement('li')
+      item.textContent = [
+        check.id === null ? 'Ledger posting ' + check.source : descriptions.get(check.id) ?? check.id,
+        checkLabels[check.state],
+        check.assumed && 'Estimated clearing ' + check.assumed,
+        check.posted && 'Posted ' + check.posted,
+      ].filter(Boolean).join(' · ')
+      return item
+    }))
+    checkDetails.hidden = checks.length === 0
+
+    // The selected close already includes same-day postings. Replace tracked
+    // schedule effects, never stack them with inferred clearing or posted data.
+    // Where a check has no intraday order, apply its debit before scheduled
+    // effects on the same day so the running low is not overstated.
+    const display = entries.map(entry => {
+      const check = tracked.get(entry.id)
+      return check?.date ? {...entry, date:check.date, delta:check.delta} : entry
+    }).sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1
+      const checkOrder = Number(!!tracked.get(b.id)?.date) - Number(!!tracked.get(a.id)?.date)
+      if (checkOrder) return checkOrder
+      const order = BigInt(a.position) - BigInt(b.position)
+      // Sort is stable; ties keep the database's explicit ID order.
+      return order < 0n ? -1 : order > 0n ? 1 : 0
+    })
+    const rows = display.map(entry => {
+      const check = tracked.get(entry.id)
+      const included = valid && !review &&
+        (check ? check.delta !== null : !selected || entry.date > selected)
       if (included) {
         balance += BigInt(entry.delta)
         if (balance < minimum) minimum = balance
       }
       const row = document.createElement('tr')
-      for (const value of [entry.date, entry.position, entry.description,
+      for (const value of [entry.date, check?.date ? '—' : entry.position,
+        check ? entry.description + ' (' + checkLabels[check.state] + ')' : entry.description,
         formatExactUsdCents(entry.delta), included ? formatExactUsdCents(balance) : '—']) {
         row.insertCell().textContent = value
       }
@@ -102,7 +145,8 @@ async function refresh() {
         statusLine.textContent = ''
         form.elements.date.focus()
       }
-      row.insertCell().append(edit)
+      const action = row.insertCell()
+      if (!check) action.append(edit)
       return row
     })
     table.replaceChildren(...rows)
@@ -116,12 +160,14 @@ async function refresh() {
           ' · Forecast starts ' + nextDay :
         'Fictional sample opening $1,000.00 (not a verified statement close)'
       const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
-      const omitted = selected ? entries.filter(entry => entry.date <= selected).length : 0
-      scopeNote.textContent = selected ? 'Future scheduled items only. This is not verified spendable cash.' +
+      const omitted = selected ? entries.filter(entry => !tracked.has(entry.id) && entry.date <= selected).length : 0
+      const limitedScope = checks.length ? 'Tracked checks plus future scheduled items only.' : 'Future scheduled items only.'
+      scopeNote.textContent = selected ? limitedScope + ' This is not verified spendable cash.' +
         (omitted ? ' Scheduled entries on or before the close not included: ' + omitted +
           '. They may still be outstanding.' : '') : ''
       scopeNote.hidden = !selected
-      summary.textContent = 'Ending ' + formatExactUsdCents(balance) +
+      summary.textContent = review ? 'Projection withheld: review tracked checks before relying on projected balances.' :
+        'Ending ' + formatExactUsdCents(balance) +
         ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
     }
     save.disabled = false

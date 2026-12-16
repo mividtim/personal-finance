@@ -96,6 +96,16 @@ try {
   for (const file of ['db/001.sql','db/002-scheduled-entries.sql','db/003-scheduled-create-receipts.sql',
     'db/004-statement-close.sql','db/005-check-cutoff.sql','local-register/fixtures.sql']) sql(source,sourceDb,readFileSync(file,'utf8'));
   sql(source,sourceDb,"SELECT create_scheduled_entry('fictional-checking','restored','2034-01-16',1,'Restored fixture',-100)");
+  sql(source,sourceDb,`
+    INSERT INTO checkpoints (account, through_day, balance)
+      VALUES ('fictional-checking','2034-05-31',100000), ('fictional-other','2034-05-31',39000);
+    SELECT approve_statement_close('fictional-checking','2034-06-01','2034-06-30','fixture','restricted-june',100000);
+    SELECT approve_statement_close('fictional-other','2034-06-01','2034-06-30','fixture','restricted-other-june',39000);
+    SELECT create_scheduled_entry('fictional-checking','restricted-mailed','2034-06-29',1,'Restricted fixture check',-12500);
+    SELECT create_scheduled_entry('fictional-other','other-secret-check','2034-06-29',1,'Other account fixture check',-6000);
+    SELECT record_check_intent('fictional-checking','restricted-mailed','2034-07-03');
+    SELECT record_check_intent('fictional-other','other-secret-check','2034-07-04');
+  `);
   sql(target,targetDb,"CREATE ROLE postgres LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD 'disposable-ci-only'");
   stage = 'private archive and guarded restore';
   process.umask(0o077);
@@ -126,7 +136,14 @@ try {
     FROM pg_roles r WHERE rolname=current_user`),'t');
   for (const command of ['CREATE ROLE forbidden','CREATE SCHEMA forbidden','SET ROLE fixture_admin',
     'ALTER TABLE scheduled_entries ADD COLUMN forbidden int','SELECT * FROM workbook_entries',
-    'SELECT * FROM check_intent','CREATE TEMP TABLE forbidden (id int)',
+    'SELECT * FROM check_intent','SELECT * FROM check_observation',
+    "SELECT * FROM fixture_check_cutoff_impl('fictional-other','2034-06-30','2034-12-31')",
+    "SELECT record_check_intent('fictional-checking','restricted-mailed','2034-07-03')",
+    "SELECT record_check_observation('fictional-checking','fixture','checks',2)",
+    "SELECT confirm_check_match('fictional-checking','fixture','checks',2,'restricted-mailed')",
+    "UPDATE check_intent SET assumed_on='2034-07-07'",
+    "DELETE FROM check_observation",
+    'CREATE TEMP TABLE forbidden (id int)',
     "UPDATE scheduled_entries SET id='forbidden'","DELETE FROM scheduled_entries",
     "SELECT submit_scheduled_create('fictional-checking','new','2034-01-17',1,'Forbidden',1)"]) {
     roleSql('DO $$ BEGIN EXECUTE $probe$' + command +
@@ -135,6 +152,12 @@ try {
   assert.equal(roleSql("SELECT count(*) FROM read_scheduled_entries('fictional-other')"),'0');
   assert.equal(roleSql("SELECT count(*) FROM read_statement_closes('fictional-other')"),'0');
   assert.equal(roleSql("WITH writes AS (UPDATE scheduled_entries SET delta=1 WHERE account='fictional-other' RETURNING 1) SELECT count(*) FROM writes"),'0');
+  assert.equal(sql(target,targetDb,"SELECT check_id FROM fixture_check_cutoff_impl('fictional-other','2034-06-30','2034-12-31')"),'other-secret-check');
+  assert.equal(roleSql("SELECT count(*) FROM read_check_cutoff('fictional-other','2034-06-30','2034-12-31')"),'0');
+  assert.equal(roleSql("SELECT count(*) FROM read_check_cutoff('fictional-checking','2034-06-29','2034-12-31')"),'0');
+  assert.equal(roleSql("SELECT count(*) FROM read_check_cutoff('fictional-checking','2034-06-30','2035-12-31')"),'0');
+  assert.equal(roleSql("SELECT check_id, check_state, forecast_delta FROM read_check_cutoff('fictional-checking','2034-06-30','2034-12-31')"),
+    'restricted-mailed|outstanding|-12500');
   console.log('PASS: restricted non-owner role cannot change schema/roles, create/delete schedules or touch other-account rows.');
   stage = 'Chromium reads restored checkpoint and saves permitted edit';
   app = spawn(process.execPath,['local-register/server.mjs'],{
@@ -153,7 +176,7 @@ try {
   await page.getByRole('button',{name:'Apply opening'}).click();
   await page.locator('#opening-status').filter({hasText:'Verified statement close 2034-01-15 · Opening -$90,071,992,547,410.01'}).waitFor();
   assert.equal(await page.locator('#forecast').textContent(),
-    'Ending -$90,071,992,547,411.01 · Low -$90,071,992,547,411.01 · Overdraft');
+    'Ending -$90,071,992,547,536.01 · Low -$90,071,992,547,536.01 · Overdraft');
   assert.equal(await page.getByText('Other account only').count(),0);
   assert.equal(await page.evaluate(async () => (await fetch('/scheduled',{
     method:'PUT',headers:{'Content-Type':'application/json'},
@@ -163,15 +186,23 @@ try {
   await page.getByLabel('Signed amount ($)').fill('-2.01');
   await page.getByRole('button',{name:'Save changes'}).click();
   await page.getByRole('status').filter({hasText:'Saved to the database.'}).waitFor();
-  const forecast = 'Ending -$90,071,992,547,412.02 · Low -$90,071,992,547,412.02 · Overdraft';
+  const forecast = 'Ending -$90,071,992,547,537.02 · Low -$90,071,992,547,537.02 · Overdraft';
   await page.locator('#forecast').filter({hasText:forecast}).waitFor();
   await page.reload();
   await page.locator('#forecast').filter({hasText:forecast}).waitFor();
   assert.equal(roleSql("SELECT delta FROM read_scheduled_entries('fictional-checking') WHERE id='restored'"),'-201');
   assert.equal(sql(target,targetDb,"SELECT delta FROM read_scheduled_entries('fictional-other') WHERE id='other-only'"),'-999999');
   assert.equal(sql(source,sourceDb,"SELECT delta FROM read_scheduled_entries('fictional-checking') WHERE id='restored'"),'-100');
+  stage = 'Chromium projects the restored outstanding check with restricted read only';
+  await page.goto(url + '/?statement=2034-06-30');
+  const cutoffForecast = 'Ending $875.00 · Low $875.00 · On target';
+  await page.locator('#forecast').filter({hasText:cutoffForecast}).waitFor();
+  assert.match(await page.locator('#opening-status').textContent(), /Opening \$1,000\.00/);
+  assert.match(await page.locator('#check-list').textContent(), /Restricted fixture check · Outstanding · Estimated clearing 2034-07-03/);
+  assert.doesNotMatch(await page.locator('#check-list').textContent(), /other-secret-check|Other account fixture check/);
+  console.log('PASS: dedicated fixture cutoff read rejects wrong account, unapproved cutoff and wrong horizon; underlying reads and mutations remain denied.');
   console.log(JSON.stringify({revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
-    node:process.version,chromium:browser.version(),forecast}));
+    node:process.version,chromium:browser.version(),forecast,cutoffForecast, wrongAccountCutoffRows:0}));
 } catch (error) {
   console.error('Restricted PostgreSQL 18 rehearsal stopped at:',stage,error.message);
   process.exitCode = 1;
