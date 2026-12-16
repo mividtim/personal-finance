@@ -162,7 +162,7 @@ async function refresh(compare = false) {
       return
     }
     if (!response.ok) throw new Error('Read failed')
-    const {entries, closes, checks, worksheet} = await response.json()
+    const {entries, closes, checks, worksheet, monthly} = await response.json()
     openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
     for (const close of closes) {
       openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
@@ -198,31 +198,46 @@ async function refresh(compare = false) {
     // schedule effects, never stack them with inferred clearing or posted data.
     // Where a check has no intraday order, apply its debit before scheduled
     // effects on the same day so the running low is not overstated.
+    const sourceRank = entry => entry.sourceId?.[0] === 'monthly-checking' ? 1 : 0
     const display = entries.map(entry => {
       const check = tracked.get(entry.id)
-      return check?.date ? {...entry, date:check.date, delta:check.delta} : entry
-    }).sort((a, b) => {
+      const sourceId = [check ? 'tracked-check' : 'manual-scheduled', entry.id]
+      return {...entry, sourceId, ...(check?.date ? {date:check.date, delta:check.delta} : {})}
+    }).concat((monthly ?? []).map(({id, date, delta}) => ({
+      sourceId:id, date, delta, description:'Monthly debit: ' + id[2],
+    }))).sort((a, b) => {
       if (a.date !== b.date) return a.date < b.date ? -1 : 1
       const checkOrder = Number(!!tracked.get(b.id)?.date) - Number(!!tracked.get(a.id)?.date)
       if (checkOrder) return checkOrder
+      // Checks, then monthly debits, then manually positioned rows. Stable ties
+      // retain each query's C-collated source ID order.
+      const bySource = sourceRank(b) - sourceRank(a)
+      if (bySource) return bySource
+      if (sourceRank(a)) return 0
       const order = BigInt(a.position) - BigInt(b.position)
       // Sort is stable; ties keep the database's explicit ID order.
       return order < 0n ? -1 : order > 0n ? 1 : 0
     })
     const effects = display.filter(entry => {
       const check = tracked.get(entry.id)
-      return !entry.cancelled && valid && !review && (check ? check.delta !== null : !selected || entry.date > selected)
+      return !entry.cancelled && valid && !review && monthly !== null && (check ? check.delta !== null : !selected || entry.date > selected)
     })
     const {balance, minimum, running} = projectEffects(opening, effects)
     const rows = display.map(entry => {
       const check = tracked.get(entry.id)
       const included = running.has(entry)
       const row = document.createElement('tr')
-      for (const value of [entry.date, check?.date ? '—' : entry.position,
+      if (monthly !== undefined) row.dataset.sourceId = JSON.stringify(entry.sourceId)
+      const recurrence = sourceRank(entry) === 1
+      for (const value of [entry.date, recurrence || check?.date ? '—' : entry.position,
         check ? entry.description + ' (' + checkLabels[check.state] + ')' :
           entry.description + (entry.cancelled ? ' (Cancelled)' : ''),
         formatExactUsdCents(entry.delta), included ? formatExactUsdCents(running.get(entry)) : '—']) {
         row.insertCell().textContent = value
+      }
+      if (recurrence) {
+        row.insertCell().textContent = 'Read only'
+        return row
       }
       const edit = document.createElement('button')
       edit.textContent = 'Edit'
@@ -302,17 +317,18 @@ async function refresh(compare = false) {
       const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
       const omitted = selected ? entries.filter(entry => !entry.cancelled && !tracked.has(entry.id) && entry.date <= selected).length : 0
       const limitedScope = checks.length ? 'Tracked checks plus future scheduled items only.' : 'Future scheduled items only.'
-      scopeNote.textContent = selected ? limitedScope + ' This is not verified spendable cash.' +
+      scopeNote.textContent = selected ? limitedScope + (Array.isArray(monthly) ? ' Includes saved monthly debits.' : '') + ' This is not verified spendable cash.' +
         (omitted ? ' Scheduled entries on or before the close not included: ' + omitted +
           '. They may still be outstanding.' : '') : ''
       scopeNote.hidden = !selected
-      summary.textContent = review ? 'Projection withheld: review tracked checks before relying on projected balances.' :
+      summary.textContent = monthly === null ?
+        'Projection withheld: too many saved monthly debits. Apply a shorter range.' : review ? 'Projection withheld: review tracked checks before relying on projected balances.' :
         'Ending ' + formatExactUsdCents(balance) +
         ' · Low ' + formatExactUsdCents(minimum) + ' · ' + status
     }
     if (worksheetPanel) {
       worksheetPanel.hidden = !hasRange()
-      worksheetApplicable = !!(rangeApplied && hasRange() && valid && !review)
+      worksheetApplicable = !!(rangeApplied && hasRange() && valid && !review && monthly !== null)
       if (compare && worksheet && worksheetApplicable) {
         renderWorksheet(worksheet, opening, {balance, minimum}, entries, effects)
       }
@@ -411,7 +427,7 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
   const {staged, excluded} = worksheet
   const counts = staged.length + ' staged · ' + excluded + ' excluded'
   const key = entry => JSON.stringify([entry.date, entry.description.trim(), BigInt(entry.delta).toString()])
-  const savedKeys = new Set([...entries.filter(entry => !entry.cancelled), ...effects].map(key))
+  const savedKeys = new Set([...entries.filter(entry => !entry.cancelled), ...effects.filter(effect => effect.sourceId?.[0] !== 'monthly-checking')].map(key))
   if (staged.some(entry => savedKeys.has(key(entry)))) {
     worksheetStatus.textContent = prefix + counts + ' · Comparison withheld: potential duplicate of a saved scheduled entry.'
     return
