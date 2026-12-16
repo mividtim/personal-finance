@@ -1,0 +1,30 @@
+name: check cutoff PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check-cutoff:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: easywind_synthetic
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d easywind_synthetic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify check cutoff and replay on standalone PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGUSER: postgres
+          PGDATABASE: easywind_synthetic
+          PGPASSWORD: disposable-ci-only
+        run: bash tests/check-cutoff-postgres.sh
