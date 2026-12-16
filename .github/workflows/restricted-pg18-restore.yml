@@ -1,0 +1,49 @@
+name: Restricted PostgreSQL 18 restore
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  restricted-pg18-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      restore-source:
+        image: postgres:18.1-bookworm
+        env:
+          POSTGRES_USER: fixture_admin
+          POSTGRES_DB: rehearsal_source
+          POSTGRES_PASSWORD: disposable-ci-only
+          REHEARSAL_ROLE: source
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d rehearsal_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      restore-target:
+        image: postgres:18.1-bookworm
+        env:
+          POSTGRES_USER: fixture_admin
+          POSTGRES_DB: easywind_synthetic
+          POSTGRES_PASSWORD: disposable-ci-only
+          REHEARSAL_ROLE: target
+        options: >-
+          --publish 127.0.0.1:55468:5432
+          --health-cmd "pg_isready -U fixture_admin -d easywind_synthetic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Restore then run the restricted register
+        env:
+          REHEARSAL_SOURCE: ${{ job.services.restore-source.id }}
+          REHEARSAL_TARGET: ${{ job.services.restore-target.id }}
+        run: node tests/restricted-pg18-restore.mjs
