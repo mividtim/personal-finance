@@ -70,6 +70,46 @@ try {
   await page.getByRole('link',{name:'Open saved statement forecast'}).click()
   await wait(page,'#opening-status',verified)
   await wait(page,'#forecast',original)
+  const openDate = page.getByLabel('Statement close date')
+  const endDate = page.getByLabel('Forecast end date')
+  const apply = page.getByRole('button',{name:'Apply date range'})
+  const compare = page.getByRole('button',{name:'Compare fictional worksheet'})
+  await openDate.fill('2034-03-01')
+  await endDate.fill('2034-03-03')
+  await apply.click()
+  assert.equal(await page.locator('#worksheet-preview li').count(),0)
+  const writes = []
+  const watch = request => { if (request.method() !== 'GET') writes.push(request.method()) }
+  page.on('request',watch)
+  await compare.click()
+  const heading = page.getByRole('heading',{name:'Fictional Cedar Worksheet'})
+  await heading.waitFor()
+  const rows = page.locator('#worksheet-preview li')
+  const comparison = page.getByRole('table',{name:'Saved and staged forecast comparison'})
+  await comparison.waitFor()
+  assert.equal(await page.locator('#worksheet-preview output').textContent(),
+    'Worksheet cutoff 2034-03-01 · 2 staged · 3 excluded')
+  assert.deepEqual(await rows.allTextContents(), [
+    '2034-03-02 · Cedar planned supplies · -$12.34',
+    '2034-03-03 · Cedar planned refund · $5.67'
+  ])
+  assert.deepEqual(await comparison.locator('tbody tr').allTextContents(),
+    ['Ending$2,550.00$2,543.33','Lowest$2,550.00$2,537.66'])
+  assert.equal(await page.locator('#forecast').textContent(),original)
+  await endDate.fill('2034-03-02')
+  assert.equal(await comparison.isVisible(),false)
+  await apply.click()
+  await compare.click()
+  await wait(page,'#worksheet-preview output','entirely within the applied date range')
+  assert.equal(await rows.count(),0)
+  assert.equal(await comparison.isVisible(),false)
+  assert.deepEqual(writes,[])
+  assert.equal(snapshot(),'1|3|1|255000|f')
+  page.off('request',watch)
+  // Restore the original non-range forecast before checking import refusal and restart.
+  await page.getByRole('link',{name:'Open saved statement forecast'}).click()
+  await wait(page,'#opening-status',verified)
+  await wait(page,'#forecast',original)
   await closing.fill('2550.01')
   await preview.click()
   await wait(page,'#rehearsal-result','Discrepancy: -1¢. Statement does not reconcile.')
@@ -109,6 +149,7 @@ try {
     revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     chromium:browser.version(), postgres:db('SHOW server_version'), previewWrote:false,
     acceptedCents:'255000', ledgerRows:3, batches:1, approvedCloses:1, replayAddedRows:0,
+    cedarWorksheetStaged:2, cedarWorksheetExcluded:3, cedarRangeRefused:true, worksheetWrote:false,
     mismatchRefused:true, databaseConflictRefused:true, savedForecastPreserved:true, freshAppAndBrowser:true
   }))
 } finally {

@@ -38,6 +38,7 @@ const candidate = candidateConfig(process.env)
 const candidateOwner = candidate ? candidateOwnerConfig(process.env) : null
 const owner = candidate ? null : ownerConfig(process.env)
 if (candidateOwner && !(await candidateOwner())) throw new Error('Invalid synthetic candidate trust bundle.')
+const cedarWorksheetRehearsal = !candidate && !owner && process.env.SCHEDULE_STATEMENT_REHEARSAL === '1'
 const cancellationRehearsal = !candidate && !owner && process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1'
 const checkIntentRehearsal = !candidate && !owner && process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1'
 const account = 'fictional-checking'
@@ -265,10 +266,12 @@ const server = createServer(async (req, res) => {
         }
         const worksheet = params.has('worksheet')
         if (worksheet && (owner || params.getAll('worksheet').length !== 1 ||
-            params.get('worksheet') !== 'paper-harbor')) return send(400, {error:'Worksheet preview unavailable.'})
+            !['auto', 'paper-harbor'].includes(params.get('worksheet')))) return send(400, {error:'Worksheet preview unavailable.'})
         const snapshot = JSON.parse(await readRange(requested, end))
-        if (worksheet && snapshot.closes.some(close => close.date === requested && close.balance !== null)) {
-          snapshot.worksheet = worksheetPreview(requested, end)
+        const appliedClose = snapshot.closes.find(close => close.date === requested && close.balance !== null)
+        if (worksheet && appliedClose) {
+          snapshot.worksheet = worksheetPreview(appliedClose, end,
+            cedarWorksheetRehearsal && params.get('worksheet') === 'auto')
         }
         return send(200, snapshot)
       }
