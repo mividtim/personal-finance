@@ -13,7 +13,6 @@ const origin = () => 'http://127.0.0.1:' + server.address().port
 const assets = new Map([
   ['/', ['register.html', 'text/html']],
   ['/register.js', ['register.js', 'text/javascript']],
-  ['/ledger.js', ['../web/ledger.js', 'text/javascript']],
   ['/exact-usd.js', ['../web/exact-usd.js', 'text/javascript']],
 ])
 
@@ -30,11 +29,19 @@ async function sql(query, params = {}) {
   result.child.stdin.end(query)
   return (await result).stdout
 }
-const read = () => sql(`SELECT coalesce(json_agg(json_build_object(
+const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   'id', id, 'date', to_char(effective, 'YYYY-MM-DD'), 'position', position::text,
   'description', description, 'delta', delta::text)
   ORDER BY effective, position, id COLLATE "C"), '[]'::json)
-  FROM read_scheduled_entries(:'account');`)
+  FROM read_scheduled_entries(:'account')`
+const read = () => sql(entryQuery + ';')
+const readRegister = () => sql(`SELECT json_build_object(
+  'entries', (${entryQuery} WHERE effective <= DATE '2034-12-31'),
+  'closes', (SELECT coalesce(json_agg(json_build_object(
+    'date', to_char(period_end, 'YYYY-MM-DD'),
+    'balance', CASE WHEN NOT needs_review THEN approved_balance::text END
+  ) ORDER BY period_end), '[]'::json) FROM read_statement_closes(:'account')
+  WHERE period_end BETWEEN DATE '2033-12-31' AND DATE '2034-12-31'));`)
 
 async function body(req) {
   let raw = ''
@@ -68,9 +75,13 @@ const server = createServer(async (req, res) => {
   }
   try {
     if ('http://' + req.headers.host !== origin()) return send(403, {error:'Use the loopback URL.'})
-    if (req.method === 'GET' && assets.has(req.url)) {
-      const [file, mime] = assets.get(req.url)
+    const assetPath = req.url.startsWith('/?') ? '/' : req.url
+    if (req.method === 'GET' && assets.has(assetPath)) {
+      const [file, mime] = assets.get(assetPath)
       return send(200, await readFile(new URL(file, import.meta.url)), mime + '; charset=utf-8')
+    }
+    if (req.url === '/register-state' && req.method === 'GET') {
+      return send(200, JSON.parse(await readRegister()))
     }
     if (req.url !== '/scheduled') return send(404, {error:'Not found.'})
     if (req.method === 'GET') return send(200, JSON.parse(await read()))
