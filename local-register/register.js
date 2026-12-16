@@ -199,7 +199,8 @@ async function refresh(compare = false) {
   if (selected || hasRange()) clearForecast('Checking statement close…')
   try {
     const generation = payoffGeneration
-    const requestedPayoff = !!payoffOptIn?.checked && hasRange()
+    const requestedPayoff = !!payoffOptIn?.checked && hasRange() &&
+      rangeForm.elements.close.value === selected && rangeForm.elements.end.value === params.get('end')
     const query = new URLSearchParams(params)
     query.delete('cardPayoff') // URL alone never opts in.
     if (requestedPayoff) query.set('cardPayoff', '1')

@@ -298,3 +298,15 @@ app-observed failures, not Cloudflare edge denials, and do not establish who
 sent a request. An earlier denial can consume a stage's slot. Do not change
 Access policy, identity mapping, or trust provisioning on that basis. HTTP
 responses and authorization rules remain unchanged.
+
+### Read-only linked card payoff (isolated fictional rehearsal)
+
+In the disposable fixture from `tests/fixtures/card-payoff-rehearsal.sql`,
+start the loopback register with `SCHEDULE_CARD_PAYOFF_REHEARSAL=1`. Apply
+2036-02-10 as the approved close and 2036-02-11 as the forecast end, then
+check the comparison box. The booked transfer is already in approved
+checking; only the future fictional payment changes the payment-only
+projection. Card liability is shown separately and is not checking cash or
+part of the saved forecast. Reload resets opt-in. Other cutoffs, missing or
+review-needed evidence, and disabled or signed-owner modes never show the
+linked figures. This doesn't change the register, card or any payment.

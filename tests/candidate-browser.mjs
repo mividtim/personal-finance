@@ -304,6 +304,7 @@ try {
   console.log('Signed-owner candidate: check intent endpoint and controls unavailable with the rehearsal flag on.')
   console.log('Signed-owner candidate: cancellation route and controls unavailable with the rehearsal flag on.')
   assert.equal(await reopened.locator('#worksheet-preview').count(),0)
+  assert.equal(await reopened.locator('#card-payoff').count(),0)
   assert.equal(await write({},'GET','/register-state?statement=2034-12-30&end=2035-01-02&worksheet=paper-harbor'),400)
   console.log('Signed candidate: fictional worksheet panel absent and worksheet range request refused.')
   assert.equal(await reopened.locator('#saved-close-picker').count(),0)
