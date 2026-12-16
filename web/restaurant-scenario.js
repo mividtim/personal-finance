@@ -78,6 +78,7 @@ if (typeof module !== 'undefined') {
   const result = document.querySelector('#restaurant-result')
   const cashRisk = document.querySelector('#restaurant-cash-risk')
   const fullYearTarget = document.querySelector('#full-year-target')
+  const fullYearPathRegion = document.querySelector('#full-year-cash-path-region')
   const fullYearPath = document.querySelector('#full-year-cash-path')
 
   const breakdown = document.querySelector('#restaurant-breakdown')
@@ -122,7 +123,7 @@ if (typeof module !== 'undefined') {
     const linked = restaurantForecastSource !== null
     const isFullYear = loadedWorkbook === 'full-year'
     fullYearTarget.hidden = !isFullYear
-    fullYearPath.hidden = !isFullYear
+    fullYearPathRegion.hidden = !isFullYear
     breakdown.hidden = !isFullYear
     if (!isFullYear) breakdown.open = false
     breakdownTable.tBodies[0].replaceChildren()

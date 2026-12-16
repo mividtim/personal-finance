@@ -24,6 +24,7 @@ mark{padding:5px 9px;border-radius:5px;background:#c9f3dd;color:#133e34}
 [hidden]{display:none}
 #workbook-preview{padding:1rem;border:1px solid #ccd6cd;border-radius:12px;background:white;margin:1rem 0}
 #workbook-preview dl{display:grid;grid-template-columns:max-content 1fr;gap:.5rem 1rem}
+#fixture{max-width:100%}
 #workbook-preview dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #workbook-load-status:empty{display:none}
 #history button{border:0;padding:0;background:transparent;color:inherit;text-decoration:underline}
@@ -97,11 +98,13 @@ The debit falls on the 2nd.</p>
 <p id="full-year-target" hidden>For the Maple walkthrough, enter a $3,000 improvement target.</p>
 <p id="restaurant-cash-risk" aria-live="polite" hidden></p>
 <p><output id="restaurant-result" for="restaurant-target restaurant-horizon" aria-live="polite"></output></p>
-<table id="full-year-cash-path" hidden>
+<article id="full-year-cash-path-region" tabindex="0" aria-label="Maple monthly cash path" hidden>
+<table id="full-year-cash-path">
   <caption>Maple cash path by month</caption>
   <thead><tr><th scope="col">Through</th><th scope="col">Baseline cash</th><th scope="col">Scenario cash</th></tr></thead>
   <tbody></tbody>
 </table>
+</article>
 <details id="restaurant-breakdown" hidden>
   <summary>Restaurant savings by debit</summary>
   <p id="restaurant-breakdown-empty" hidden>No eligible tagged fictional restaurant debits in this forecast period.</p>
