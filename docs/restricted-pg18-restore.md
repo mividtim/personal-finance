@@ -15,7 +15,7 @@ separate ordinary login. The role can connect to the fixture database, use
 execute the two corresponding read functions, and edit four non-identity
 schedule columns through the existing edit function or directly within that
 same RLS boundary. The fixture intentionally does not grant create/receipt
-operations, deletions, posting reads, checkpoint approval, DDL or role
+operations, deletions, posting or check-intent reads, checkpoint approval, DDL or role
 administration. The app's new-entry affordance is not supported by this test
 role. The policy is fixture-only, not a proposed production authentication or
 grant model. No deployment, actual host, macOS, launchd or live data is tested.

@@ -94,7 +94,7 @@ try {
   requireTrue(eligibleTarget(target,targetDb,system,pristine));
   stage = 'seed source and provision target login independently';
   for (const file of ['db/001.sql','db/002-scheduled-entries.sql','db/003-scheduled-create-receipts.sql',
-    'db/004-statement-close.sql','local-register/fixtures.sql']) sql(source,sourceDb,readFileSync(file,'utf8'));
+    'db/004-statement-close.sql','db/005-check-cutoff.sql','local-register/fixtures.sql']) sql(source,sourceDb,readFileSync(file,'utf8'));
   sql(source,sourceDb,"SELECT create_scheduled_entry('fictional-checking','restored','2034-01-16',1,'Restored fixture',-100)");
   sql(target,targetDb,"CREATE ROLE postgres LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD 'disposable-ci-only'");
   stage = 'private archive and guarded restore';
@@ -126,6 +126,7 @@ try {
     FROM pg_roles r WHERE rolname=current_user`),'t');
   for (const command of ['CREATE ROLE forbidden','CREATE SCHEMA forbidden','SET ROLE fixture_admin',
     'ALTER TABLE scheduled_entries ADD COLUMN forbidden int','SELECT * FROM workbook_entries',
+    'SELECT * FROM check_intent','CREATE TEMP TABLE forbidden (id int)',
     "UPDATE scheduled_entries SET id='forbidden'","DELETE FROM scheduled_entries",
     "SELECT submit_scheduled_create('fictional-checking','new','2034-01-17',1,'Forbidden',1)"]) {
     roleSql('DO $$ BEGIN EXECUTE $probe$' + command +
