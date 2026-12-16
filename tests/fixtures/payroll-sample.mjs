@@ -1,3 +1,4 @@
+import forecast from '../../web/forecast-read.js'
 import { projectPayroll } from '../../src/payroll.mjs'
 
 const annualCapCents = 275
@@ -12,6 +13,65 @@ export const checks = projectPayroll(schedule, annualCapCents, splitWeights)
 const dollars = cents => new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD'
 }).format(cents / 100)
+
+export function payrollCheckingForecast() {
+  const payroll = checks.map(check => ({
+    date: check.date,
+    checking: check.deposits[0],
+    reserve: check.deposits[1],
+    contribution: check.contributionCents,
+    otherDeduction: check.deductionCents,
+    withholding: check.withholdingCents
+  }))
+  const projection = forecast.readForecast({
+    opening: 1000,
+    through: '2040-12-21',
+    reserve: 0,
+    entries: [
+      { date: '2040-12-13', amount: -600 },
+      { date: '2040-12-18', amount: -200 },
+      ...payroll.map(({ date, checking }) => ({ date, amount: checking }))
+    ]
+  })
+  return {
+    ...projection,
+    closing: projection.rows.at(-1)?.balance ?? projection.opening,
+    checkingTotal: payroll.reduce((sum, check) => sum + check.checking, 0),
+    payroll
+  }
+}
+
+function renderCheckingForecast() {
+  const { opening, minimum, closing, checkingTotal, rows, payroll } = payrollCheckingForecast()
+  return `    <details>
+      <summary>Show the fictional checking forecast</summary>
+      <p>The forecast opens with ${dollars(opening)} before the first activity. It includes two fictional expenses and ${dollars(checkingTotal)} in checking deposits through 2040-12-21.</p>
+      <dl class="forecast-balances">
+        <div><dt>Opening checking cash</dt><dd>${dollars(opening)}</dd></div>
+        <div><dt>Lowest checking cash</dt><dd>${dollars(minimum)}</dd></div>
+        <div><dt>Closing checking cash</dt><dd>${dollars(closing)}</dd></div>
+      </dl>
+      <div class="forecast-table" tabindex="0" role="region" aria-label="Checking activity table">
+        <table>
+          <caption>Checking activity</caption>
+          <thead><tr><th scope="col">Date</th><th scope="col">Activity</th><th scope="col">Change</th><th scope="col">Balance</th></tr></thead>
+          <tbody>
+${rows.map(({ date, amount, balance }) => `            <tr><th scope="row"><time datetime="${date}">${date}</time></th><td>${amount > 0 ? 'Payroll deposit' : 'Fictional expense'}</td><td>${dollars(amount)}</td><td>${dollars(balance)}</td></tr>`).join('\n')}
+          </tbody>
+        </table>
+      </div>
+      <p>Reserve deposits go to a separate balance. The payroll model already subtracts deductions and withholding before it splits net pay, so checking records only its deposit.</p>
+      <div class="forecast-table" tabindex="0" role="region" aria-label="Excluded payroll amounts table">
+        <table>
+          <caption>Payroll amounts outside checking</caption>
+          <thead><tr><th scope="col">Pay date</th><th scope="col">Reserve deposit</th><th scope="col">Contribution deduction</th><th scope="col">Other deduction</th><th scope="col">Illustrative withholding</th></tr></thead>
+          <tbody>
+${payroll.map(({ date, reserve, contribution, otherDeduction, withholding }) => `            <tr><th scope="row"><time datetime="${date}">${date}</time></th><td>${dollars(reserve)}</td><td>${dollars(contribution)}</td><td>${dollars(otherDeduction)}</td><td>${dollars(withholding)}</td></tr>`).join('\n')}
+          </tbody>
+        </table>
+      </div>
+    </details>`
+}
 
 function renderPayEvent(check) {
   const [checking, reserve] = check.deposits
@@ -51,11 +111,18 @@ export function renderPayrollSample() {
     h1 { margin: 0; font: 700 clamp(2rem, 6vw, 3.5rem)/1.1 Georgia, serif; }
     h2 { margin: 0 0 .75rem; font: 700 1.5rem Georgia, serif; }
     .events { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 1rem; }
-    section { padding: 1.25rem; background: #fff; border: 1px solid #c8d2c9; border-radius: .75rem; }
+    section, details { padding: 1.25rem; background: #fff; border: 1px solid #c8d2c9; border-radius: .75rem; }
     dl { margin: 0; }
     dl div { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-bottom: 1px solid #e2e8e2; }
     dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
     dl div:nth-child(5), dl div:nth-child(6) { color: #24563d; font-weight: 700; }
+    details { margin-top: 1rem; }
+    summary { cursor: pointer; font-weight: 700; }
+    .forecast-table { overflow-x: auto; margin-top: 1rem; }
+    table { width: 100%; border-collapse: collapse; }
+    caption { text-align: left; font-weight: 700; }
+    th, td { padding: .4rem; border-bottom: 1px solid #e2e8e2; text-align: left; }
+    td { white-space: nowrap; font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
@@ -68,6 +135,7 @@ export function renderPayrollSample() {
     <div class="events">
 ${checks.map(renderPayEvent).join('\n')}
     </div>
+${renderCheckingForecast()}
   </main>
 </body>
 </html>

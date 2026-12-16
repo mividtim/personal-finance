@@ -14,11 +14,18 @@
     h1 { margin: 0; font: 700 clamp(2rem, 6vw, 3.5rem)/1.1 Georgia, serif; }
     h2 { margin: 0 0 .75rem; font: 700 1.5rem Georgia, serif; }
     .events { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 1rem; }
-    section { padding: 1.25rem; background: #fff; border: 1px solid #c8d2c9; border-radius: .75rem; }
+    section, details { padding: 1.25rem; background: #fff; border: 1px solid #c8d2c9; border-radius: .75rem; }
     dl { margin: 0; }
     dl div { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-bottom: 1px solid #e2e8e2; }
     dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
     dl div:nth-child(5), dl div:nth-child(6) { color: #24563d; font-weight: 700; }
+    details { margin-top: 1rem; }
+    summary { cursor: pointer; font-weight: 700; }
+    .forecast-table { overflow-x: auto; margin-top: 1rem; }
+    table { width: 100%; border-collapse: collapse; }
+    caption { text-align: left; font-weight: 700; }
+    th, td { padding: .4rem; border-bottom: 1px solid #e2e8e2; text-align: left; }
+    td { white-space: nowrap; font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
@@ -58,6 +65,38 @@
       </dl>
     </section>
     </div>
+    <details>
+      <summary>Show the fictional checking forecast</summary>
+      <p>The forecast opens with $10.00 before the first activity. It includes two fictional expenses and $9.51 in checking deposits through 2040-12-21.</p>
+      <dl class="forecast-balances">
+        <div><dt>Opening checking cash</dt><dd>$10.00</dd></div>
+        <div><dt>Lowest checking cash</dt><dd>$4.00</dd></div>
+        <div><dt>Closing checking cash</dt><dd>$11.51</dd></div>
+      </dl>
+      <div class="forecast-table" tabindex="0" role="region" aria-label="Checking activity table">
+        <table>
+          <caption>Checking activity</caption>
+          <thead><tr><th scope="col">Date</th><th scope="col">Activity</th><th scope="col">Change</th><th scope="col">Balance</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><time datetime="2040-12-13">2040-12-13</time></th><td>Fictional expense</td><td>-$6.00</td><td>$4.00</td></tr>
+            <tr><th scope="row"><time datetime="2040-12-14">2040-12-14</time></th><td>Payroll deposit</td><td>$4.34</td><td>$8.34</td></tr>
+            <tr><th scope="row"><time datetime="2040-12-18">2040-12-18</time></th><td>Fictional expense</td><td>-$2.00</td><td>$6.34</td></tr>
+            <tr><th scope="row"><time datetime="2040-12-21">2040-12-21</time></th><td>Payroll deposit</td><td>$5.17</td><td>$11.51</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Reserve deposits go to a separate balance. The payroll model already subtracts deductions and withholding before it splits net pay, so checking records only its deposit.</p>
+      <div class="forecast-table" tabindex="0" role="region" aria-label="Excluded payroll amounts table">
+        <table>
+          <caption>Payroll amounts outside checking</caption>
+          <thead><tr><th scope="col">Pay date</th><th scope="col">Reserve deposit</th><th scope="col">Contribution deduction</th><th scope="col">Other deduction</th><th scope="col">Illustrative withholding</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><time datetime="2040-12-14">2040-12-14</time></th><td>$2.17</td><td>$2.00</td><td>$0.51</td><td>$1.01</td></tr>
+            <tr><th scope="row"><time datetime="2040-12-21">2040-12-21</time></th><td>$2.59</td><td>$0.75</td><td>$0.51</td><td>$1.01</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
   </main>
 </body>
 </html>
