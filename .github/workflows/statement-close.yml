@@ -1,0 +1,33 @@
+name: Statement close PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  statement-close-postgres:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: statement_smoke
+          POSTGRES_PASSWORD: disposable-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d statement_smoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact-cent statement approval against PostgreSQL
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg() { docker exec -i "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d statement_smoke "$@"; }
+          pg -c 'SELECT version()'
+          pg < db/001.sql
+          pg < db/004-statement-close.sql
+          pg < db/004-statement-close.sql
+          pg < tests/postgres-statement-close.sql
+          test "$(pg -Atc "SELECT period_end, version, approved_balance, needs_review FROM read_statement_closes('fixture-checking')")" = "2034-03-31|1|9007199254741063|t"
+          echo 'Fresh connection read the committed v1 checkpoint with review flag intact.'
