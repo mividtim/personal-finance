@@ -37,7 +37,154 @@
       <p>Each scenario starts with empty replay state. Counted cash movement is the sum of finalized postings by currency. Pending holds and review items have observed amounts and contribute zero to counted cash.</p>
     </header>
     <div id="replay"><p>The bundled replay could not be displayed.</p></div>
+    <details id="precision-stress">
+      <summary>Large-precision stress fixture</summary>
+      <div id="stress-replay"></div>
+    </details>
   </main>
+  <script type="application/json" id="realistic-snapshot">
+[
+  {
+    "id": "card-hold",
+    "deliveries": [
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "pending",
+        "id": "cedar-hold",
+        "label": "Cedar Table Café",
+        "currency": "USD",
+        "minorUnits": "-2000"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "posted",
+        "id": "cedar-posted",
+        "label": "Cedar Table Café",
+        "currency": "USD",
+        "minorUnits": "-2350",
+        "pendingId": "cedar-hold"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "pending",
+        "id": "cedar-hold",
+        "label": "Cedar Table Café",
+        "currency": "USD",
+        "minorUnits": "-2000"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "posted",
+        "id": "cedar-posted",
+        "label": "Cedar Table Café",
+        "currency": "USD",
+        "minorUnits": "-2350",
+        "pendingId": "cedar-hold"
+      }
+    ],
+    "pending": [],
+    "posted": [
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "posted",
+        "id": "cedar-posted",
+        "label": "Cedar Table Café",
+        "currency": "USD",
+        "minorUnits": "-2350",
+        "pendingId": "cedar-hold"
+      }
+    ],
+    "review": [],
+    "replacements": 1
+  },
+  {
+    "id": "card-review",
+    "deliveries": [
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "pending",
+        "id": "market-hold-1",
+        "label": "Juniper Corner Market",
+        "currency": "USD",
+        "minorUnits": "-1275"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "pending",
+        "id": "market-hold-2",
+        "label": "Juniper Corner Market",
+        "currency": "USD",
+        "minorUnits": "-1275"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "posted",
+        "id": "market-posted",
+        "label": "Juniper Corner Market",
+        "currency": "USD",
+        "minorUnits": "-1275"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "posted",
+        "id": "market-posted",
+        "label": "Juniper Corner Market",
+        "currency": "USD",
+        "minorUnits": "-1275"
+      }
+    ],
+    "pending": [
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "pending",
+        "id": "market-hold-1",
+        "label": "Juniper Corner Market",
+        "currency": "USD",
+        "minorUnits": "-1275"
+      },
+      {
+        "source": "fictional-card-feed",
+        "account": "example-card",
+        "kind": "pending",
+        "id": "market-hold-2",
+        "label": "Juniper Corner Market",
+        "currency": "USD",
+        "minorUnits": "-1275"
+      }
+    ],
+    "posted": [],
+    "review": [
+      {
+        "reason": "ambiguous-fallback",
+        "posted": {
+          "source": "fictional-card-feed",
+          "account": "example-card",
+          "kind": "posted",
+          "id": "market-posted",
+          "label": "Juniper Corner Market",
+          "currency": "USD",
+          "minorUnits": "-1275"
+        },
+        "candidateIds": [
+          "market-hold-1",
+          "market-hold-2"
+        ]
+      }
+    ],
+    "replacements": 0
+  }
+]
+  </script>
   <script type="application/json" id="replay-snapshot">
 [
   {

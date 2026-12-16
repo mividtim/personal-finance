@@ -22,3 +22,22 @@ export const replayCases = [
   { id: 'replacement', deliveries: [...linked, ...linked] },
   { id: 'ambiguous', deliveries: [...ambiguousHolds, ambiguousPosting, ambiguousPosting, ...ambiguousHolds] }
 ]
+
+const cafeHold = {
+  source: 'fictional-card-feed', account: 'example-card', kind: 'pending', id: 'cedar-hold',
+  label: 'Cedar Table Café', currency: 'USD', minorUnits: -2000n
+}
+const cafePosting = {
+  ...cafeHold, kind: 'posted', id: 'cedar-posted', pendingId: cafeHold.id, minorUnits: -2350n
+}
+
+const marketHold = {
+  ...cafeHold, id: 'market-hold-1', label: 'Juniper Corner Market', minorUnits: -1275n
+}
+const secondMarketHold = { ...marketHold, id: 'market-hold-2' }
+const marketPosting = { ...marketHold, kind: 'posted', id: 'market-posted' }
+
+export const realisticCases = [
+  { id: 'card-hold', deliveries: [cafeHold, cafePosting, cafeHold, cafePosting] },
+  { id: 'card-review', deliveries: [marketHold, secondMarketHold, marketPosting, marketPosting] }
+]
