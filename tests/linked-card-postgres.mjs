@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { projectCardsWithBookedPayment } from '../src/booked-card-payment.ts'
+import { readApprovedPayoffMembership } from '../src/approved-payoff-membership.ts'
 import { recordTransfer } from '../src/transfers.ts'
 
 const container = 'per98-' + process.pid
@@ -26,6 +27,21 @@ const db = {
   async query(statement, params) {
     sql("SET standard_conforming_strings = on;\n" +
       statement.replace(/\$(\d+)/g, (_, n) => "'" + params[Number(n) - 1].replaceAll("'", "''") + "'") + ';')
+  },
+}
+
+const readDb = {
+  async query(statement, params) {
+    // This fixture-only psql executor is not the native driver's binding API.
+    // Read-only also makes any accidental write fail in the hosted fixture.
+    const bound = statement.replace(/\$(\d+)/g,
+      (_, n) => "'" + params[Number(n) - 1].replaceAll("'", "''") + "'")
+    return { rows: JSON.parse(sql(`
+      BEGIN READ ONLY;
+      SET LOCAL standard_conforming_strings = on;
+      SELECT coalesce(jsonb_agg(to_jsonb(result)), '[]') FROM (${bound}) result;
+      COMMIT;
+    `)) }
   },
 }
 
@@ -70,23 +86,14 @@ async function verify() {
       'fixture','posted-cutoff',-9745);
   `)
 
-  // One fresh statement snapshot reads the accepted baseline, its transfer
-  // membership (by source, period and canonical posting ID) and the same ledger
-  // rows for projector input. Expected balances and card events are independent.
+  const membershipScope = { checkingAccountId:'checking', transferId:payoff.id, cutoff:'2036-02-10' }
+  const membership = await readApprovedPayoffMembership(readDb, membershipScope)
+  assert.deepEqual(membership, { status:'confirmed', postedTransfer:payoff,
+    checkingBaseline:{ accountId:'checking', currency:'USD', cutoff:'2036-02-10',
+      balance:9007199254734992n, bookedTransferIds:[payoff.id] } })
+
   const snapshot = () => JSON.parse(sql(`
-    WITH baseline AS (
-      SELECT c.period_start, c.period_end, c.approved_balance, a.id, a.currency
-      FROM read_statement_closes('checking') c JOIN accounts a ON a.id='checking'
-      WHERE c.source_object='posted-cutoff' AND NOT c.needs_review
-    )
     SELECT jsonb_build_object(
-      'baseline',(SELECT jsonb_build_object('accountId',b.id,'currency',b.currency,
-        'cutoff',b.period_end,'balance',b.approved_balance::text,'bookedTransferIds',(
-          SELECT coalesce(jsonb_agg(t.id ORDER BY t.id),'[]')
-          FROM transfers t JOIN postings p ON p.id=t.id AND p.account=t.source_id
-            AND p.effective=t.effective AND p.delta=-t.amount
-          WHERE t.source_id=b.id AND p.effective BETWEEN b.period_start AND b.period_end))
-        FROM baseline b),
       'transfers',(SELECT jsonb_agg(jsonb_build_object('id',id,'source',source_id,
         'target',target_id,'currency',currency,'effective',effective,'amount',amount::text)
         ORDER BY id) FROM transfers),
@@ -96,8 +103,6 @@ async function verify() {
         ORDER BY account,through_day) FROM checkpoints));
   `))
   const before = snapshot()
-  assert.deepEqual(before.baseline, { accountId:'checking', currency:'USD',
-    cutoff:'2036-02-10', balance:'9007199254734992', bookedTransferIds:[payoff.id] })
   assert.deepEqual(before.transfers, [{ ...payoff, amount:'6007' }])
   assert.deepEqual(before.history, [
     ['card','2036-02-04','-3749'], ['card','2036-02-10','6007'],
@@ -113,8 +118,8 @@ async function verify() {
   ])
 
   const input = {
-    checkingBaseline: { ...before.baseline, balance: BigInt(before.baseline.balance) },
-    postedTransfers: before.transfers.map(t => ({ ...t, amount: BigInt(t.amount) })),
+    checkingBaseline: membership.checkingBaseline,
+    postedTransfers: [membership.postedTransfer],
     confirmedLinks: [{ movementId:'statement-payment', transferId:'PER98_PRIVATE_PAYOFF' }],
     cardPeriod: { currency:'USD', openingDate:'2036-02-01', through:'2036-02-10',
       checkingReserve:1000n, cards:[{ id:'card', openingDebt:12003n,
@@ -150,9 +155,67 @@ async function verify() {
   assert.deepEqual(snapshot(), before)
   assert.deepEqual(projectCardsWithBookedPayment(input), booked)
 
+  // Same date and cents, different canonical identities. Each transfer
+  // participates in the later statement, but only the requested ID is returned.
+  const same = { ...payoff, id:'PER101_PRIVATE_EQUAL', effective:'2036-02-12' }
+  const equal = { ...same, id:'PER101_PRIVATE_DISTINCT' }
+  const after = { ...payoff, id:'PER101_PRIVATE_AFTER', effective:'2036-02-15' }
+  await recordTransfer(db, same)
+  await recordTransfer(db, equal)
+  await recordTransfer(db, after)
+  sql(`SELECT approve_statement_close('checking','2036-02-11','2036-02-14',
+    'fixture','PER101_PRIVATE_SECOND_CLOSE',9007199254722978);`)
+  const laterScope = { ...membershipScope, cutoff:'2036-02-14' }
+  const laterBefore = snapshot()
+  for (const transfer of [same, equal]) {
+    const result = await readApprovedPayoffMembership(readDb, { ...laterScope, transferId:transfer.id })
+    assert.deepEqual(result, { status:'confirmed', postedTransfer:transfer, checkingBaseline:{
+      accountId:'checking', currency:'USD', cutoff:'2036-02-14',
+      balance:9007199254722978n, bookedTransferIds:[transfer.id],
+    } })
+  }
+  for (const scope of [
+    laterScope, // payoff predates this approved period
+    { ...laterScope, transferId:after.id },
+    { ...laterScope, transferId:'PER101_PRIVATE_MISSING' },
+    { ...membershipScope, checkingAccountId:'card' }, // card has its own approved close
+    { ...membershipScope, checkingAccountId:'other', cutoff:'2036-02-01' }, // non-approved checkpoint
+    { ...membershipScope, cutoff:'2036-02-09' }, // no cutoff
+    { ...membershipScope, cutoff:'2036-02-30' }, // malformed cutoff
+  ]) assert.deepEqual(await readApprovedPayoffMembership(readDb, scope), { status:'unverified' })
+  assert.deepEqual(snapshot(), laterBefore)
+
+  // A backdated unrelated row invalidates the approved close. No evidence
+  // survives even though the exact canonical transfer is still present.
+  sql(`INSERT INTO workbook_entries VALUES
+    ('PER101_PRIVATE_INVALIDATE','test',2,'checking','2036-02-13','fixture',1);`)
+  assert.deepEqual(await readApprovedPayoffMembership(readDb, {
+    ...laterScope, transferId:same.id,
+  }), { status:'unverified' })
+  assert.deepEqual(await readApprovedPayoffMembership({ async query() {
+    throw new Error('PER101_PRIVATE_DRIVER_DIAGNOSTIC')
+  } }, membershipScope), { status:'unavailable' })
+
+  // Transfer IDs can collide with the view's generated workbook posting IDs.
+  // An ambiguous source posting must be refused, even with identical amounts.
+  const collision = { ...payoff, source:'collision-checking',
+    id:'["fixture", "collision", 2]', effective:'2036-02-02' }
+  sql(`INSERT INTO accounts VALUES ('collision-checking','USD');
+    INSERT INTO checkpoints VALUES ('collision-checking','2036-02-01',20000,false);
+    INSERT INTO workbook_entries VALUES
+      ('fixture','collision',2,'collision-checking','2036-02-02','fixture',-6007);`)
+  await recordTransfer(db, collision)
+  sql(`SELECT approve_statement_close('collision-checking','2036-02-02','2036-02-02',
+    'fixture','PER101_PRIVATE_COLLISION',7986);`)
+  const ambiguousBefore = snapshot()
+  assert.deepEqual(await readApprovedPayoffMembership(readDb, {
+    checkingAccountId:collision.source, transferId:collision.id, cutoff:'2036-02-02',
+  }), { status:'unverified' })
+  assert.deepEqual(snapshot(), ambiguousBefore)
+
   const logs = execFileSync('bash', ['-c', 'docker logs "$1" 2>&1', '_', container], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  assert.doesNotMatch(logs, /PER98_PRIVATE|9007199254734992|Synthetic card purchase/)
-  console.log('PASS PostgreSQL 16.10: posted checking 9007199254734992 cents; card liability 9745 cents; later payment 2013 cents only once; replay, refusals, histories and checkpoints verified; private log scan clean.')
+  assert.doesNotMatch(logs, /PER101_PRIVATE|PER98_PRIVATE|9007199254734992|Synthetic card purchase/)
+  console.log('PASS PostgreSQL 16.10: posted checking 9007199254734992 cents; card liability 9745 cents; later payment 2013 cents only once; replay, refusals, histories and checkpoints verified; approved period boundaries, invalidation, exact identity and private log scan verified.')
 }
 
 try {
