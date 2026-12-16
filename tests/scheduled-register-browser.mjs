@@ -461,19 +461,6 @@ try {
     rejected:['reversed','invalid calendar day','overlong','missing close','missing end','empty projection','unavailable close'],
     staleBalancesCleared:true, trackedEffectiveDateChangeRefused:true, defaultProjection}))
 
-  psql(`
-    SELECT create_scheduled_entry('fictional-checking','july-expired','2034-07-02',1,'July unresolved check',-2500);
-    SELECT record_check_intent('fictional-checking','july-expired','2034-07-03');
-    SELECT approve_statement_close('fictional-checking','2034-07-01','2034-07-04','fixture','browser-july',87500);
-  `)
-  await afterCheckRestart.goto(server.url + '/?statement=2034-07-04')
-  await details(afterCheckRestart).filter({hasText:'July unresolved check · Needs review: clearing assumption on or before close'}).waitFor()
-  assert.match(await afterCheckRestart.locator('#opening-status').textContent(), /Opening \$875\.00/)
-  assert.match(await afterCheckRestart.locator('#forecast').textContent(), /^Projection withheld/)
-  assert.ok((await balances(afterCheckRestart).allTextContents()).every(v => v === '—'))
-  console.log(JSON.stringify({revision, juneOpening, outstandingAndMatched:checkForecast,
-    assumedOn:'2034-07-03', postedOn:'2034-07-02', priorPostedDebitExcluded:true,
-    ambiguousPostingWithheld:true, expiredAssumptionWithheld:true, replayAndFreshApp:true}))
   if (process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1') {
     const urlPath = '/?statement=2034-12-30&end=2035-01-02'
     const payment = await browser.newPage()
@@ -544,6 +531,20 @@ try {
         trackedAndOtherAccountRefused:true, lostResponseRefetchedWithoutSuccess:true,
         otherSchedulePostingsCheckpointsAndReceiptsUnchanged:true}}))
   }
+
+  psql(`
+    SELECT create_scheduled_entry('fictional-checking','july-expired','2034-07-02',1,'July unresolved check',-2500);
+    SELECT record_check_intent('fictional-checking','july-expired','2034-07-03');
+    SELECT approve_statement_close('fictional-checking','2034-07-01','2034-07-04','fixture','browser-july',87500);
+  `)
+  await afterCheckRestart.goto(server.url + '/?statement=2034-07-04')
+  await details(afterCheckRestart).filter({hasText:'July unresolved check · Needs review: clearing assumption on or before close'}).waitFor()
+  assert.match(await afterCheckRestart.locator('#opening-status').textContent(), /Opening \$875\.00/)
+  assert.match(await afterCheckRestart.locator('#forecast').textContent(), /^Projection withheld/)
+  assert.ok((await balances(afterCheckRestart).allTextContents()).every(v => v === '—'))
+  console.log(JSON.stringify({revision, juneOpening, outstandingAndMatched:checkForecast,
+    assumedOn:'2034-07-03', postedOn:'2034-07-02', priorPostedDebitExcluded:true,
+    ambiguousPostingWithheld:true, expiredAssumptionWithheld:true, replayAndFreshApp:true}))
   console.log('Chromium + PostgreSQL: create/edit; cents, tied order, and forecast survived a fresh app/browser; DB rejected save retained saved state; other account excluded and unchanged.')
 } finally {
   await browser.close()
