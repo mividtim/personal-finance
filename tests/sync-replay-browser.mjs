@@ -15,6 +15,26 @@ export async function checkSyncReplay(browser) {
     await page.goto(view)
     assert.equal(await page.getByText('Offline fixture · No bank connection').count(), 1)
 
+    const card = page.getByRole('region', { name: 'Café card hold and settlement' })
+    const market = page.getByRole('region', { name: 'Market posting needs review' })
+    const cardCash = await card.locator('.cash').innerText()
+    const marketCash = await market.locator('.cash').innerText()
+    assert.equal(cardCash, 'Counted cash movement: −$23.50 USD')
+    assert.equal(marketCash, 'Counted cash movement: $0.00 USD')
+    const cardRows = await card.locator('details tbody tr').allTextContents()
+    assert.equal(cardRows.length, 4)
+    assert.match(cardRows[0], /cedar-hold · pending.*fictional-card-feed.*−\$20\.00 USD/)
+    assert.match(cardRows[1], /cedar-posted · posted.*−\$23\.50 USD/)
+    assert.deepEqual(cardRows.slice(2), cardRows.slice(0, 2))
+    assert.equal(await card.getByRole('region', { name: 'Finalized posting amounts' }).locator('tbody tr').count(), 1)
+    assert.match(await card.getByText(/explicitly linked/).innerText(), /cedar-hold.*cedar-posted/)
+    const marketReview = await market.locator('.review').innerText()
+    assert.match(marketReview, /market-posted.*ambiguous-fallback.*market-hold-1, market-hold-2/)
+    assert.equal(await market.getByRole('region', { name: 'Finalized posting amounts' }).count(), 0)
+    assert.equal(await market.locator('article').nth(2).locator('tbody tr').count(), 2)
+    const stress = page.locator('#precision-stress')
+    assert.equal(await stress.getAttribute('open'), null)
+    await stress.getByText('Large-precision stress fixture', { exact: true }).click()
     const linked = page.getByRole('region', { name: 'Linked pending replacement' })
     const ambiguous = page.getByRole('region', { name: 'Ambiguous fallback match' })
     await linked.waitFor()
@@ -47,7 +67,7 @@ export async function checkSyncReplay(browser) {
     assert.equal(await ambiguous.locator('details').getByRole('row').count(), 19)
     assert.equal(await page.locator('form, input, textarea, select, button, [contenteditable], a[href]').count(), 0)
     await page.reload()
-    assert.equal(await page.locator('details[open]').count(), 0)
+    assert.equal(await page.locator('#precision-stress[open], #precision-stress details[open]').count(), 0)
 
     assert.deepEqual(requests, new Set(['GET ' + view, 'GET ' + script]))
     const normalRequests = [...requests]
@@ -58,10 +78,10 @@ export async function checkSyncReplay(browser) {
     assert.equal(denied, 'connect-src')
     assert.deepEqual(await context.storageState({ indexedDB: true }), { cookies: [], origins: [] })
     assert.deepEqual(errors, [])
-    console.log('PER-50 Chromium', JSON.stringify({
+    console.log('PER-51 Chromium', JSON.stringify({
       sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       platform: process.platform, release: release(), node: process.version, chromium: browser.version(),
-      view, linkedCash, ambiguousCash, finalizedRow, replacement, review, reviewRow,
+      view, cardCash, marketCash, cardRows, marketReview, linkedCash, ambiguousCash, finalizedRow, replacement, review, reviewRow,
       deliveries: [6, 18], ambiguousPending: 8, denied, requests: normalRequests
     }))
   } finally {
