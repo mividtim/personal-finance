@@ -14,6 +14,10 @@
 </form>
 <form id="forecast-range">
   <p>For a custom range, use a verified statement close as the opening balance. The forecast starts the next day and includes the end date (up to 366 projected days).</p>
+  <p id="saved-close-picker">
+    <label>Saved statement close <select disabled><option value="">Choose a saved close</option></select></label>
+    <span role="status">Checking saved closes…</span>
+  </p>
   <label>Statement close date <input name="close" type="date" disabled></label>
   <label>Forecast end date <input name="end" type="date" disabled></label>
   <button disabled>Apply date range</button>
