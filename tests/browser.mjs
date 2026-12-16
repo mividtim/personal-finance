@@ -8,7 +8,13 @@ import {checkPayrollSample} from './payroll-sample-browser.mjs'
 import {checkCardUtilizationSample} from './card-utilization-sample-browser.mjs'
 const browser = await chromium.launch()
 try {
-  const page = await browser.newPage()
+  const context = await browser.newContext({offline: true, serviceWorkers: 'block'})
+  const externalRequests = []
+  await context.route(/^(?!file:)/, async route => {
+    externalRequests.push(route.request().url())
+    await route.abort()
+  })
+  const page = await context.newPage()
   await page.goto(new URL('../web/index.html',import.meta.url).href)
   console.log('Environment', process.env.GITHUB_SHA, process.platform, process.version, 'Chromium', browser.version())
   const home = page.url()
@@ -32,6 +38,7 @@ try {
   await page.getByRole('button', {name: 'Preview fictional sample'}).click()
   assert.match(await page.getByRole('status', {name: 'Preview status'}).innerText(), /valid, 0 invalid/)
   const csv = page.url()
+  assert.equal(csv, new URL('csv-preview.html', home).href)
   await page.getByRole('link', {name: 'Return to the bundled demo'}).click()
   await startingPaths.waitFor()
   assert.equal(page.url(), home)
@@ -40,6 +47,38 @@ try {
     os: process.platform, release: release(), node: process.version, chromium: browser.version(),
     command: 'npm run verify', home, workbook, csv, returnedHome: page.url(),
     syntheticSamplePreviewed: true, guidance: guidance.replace(/\s+/g, ' ')
+  }))
+
+  const examples = page.getByRole('navigation', {name: 'Examples', exact: true})
+  assert.match(await examples.innerText(), /optional offline demos with fictional data/i)
+  assert.match(await examples.innerText(), /no accounts or services are connected/i)
+  assert.equal(await startingPaths.getByRole('link').count(), 2)
+  assert.equal(await examples.getByRole('link').count(), 3)
+  const visited = []
+  for (const [name, href] of [
+    ['Fictional payroll split', 'payroll-sample.html'],
+    ['Fictional card utilization', 'card-utilization-sample.html'],
+    ['Synthetic bank replay', 'sync-replay.html']
+  ]) {
+    const link = examples.getByRole('link', {name, exact: true})
+    assert.equal(await link.getAttribute('href'), href)
+    const destination = new URL(href, home).href
+    await link.click()
+    await page.waitForURL(destination, {waitUntil: 'load'})
+    const heading = page.getByRole('heading', {level: 1, name, exact: true})
+    await heading.waitFor()
+    assert.equal(context.pages().length, 1)
+    visited.push({href, url: page.url(), heading: await heading.innerText()})
+    await page.goBack()
+    await examples.waitFor()
+    assert.equal(page.url(), home)
+  }
+  assert.deepEqual(externalRequests, [])
+  console.log('PER-55 offline example navigation', JSON.stringify({
+    sha: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
+    os: process.platform, release: release(), node: process.version, chromium: browser.version(),
+    command: 'npm run verify', offline: true, home, workbook, csv, returnedHome: page.url(),
+    sameTab: true, visited, externalRequests
   }))
 
   const low = () => page.locator('section strong').first().innerText()
