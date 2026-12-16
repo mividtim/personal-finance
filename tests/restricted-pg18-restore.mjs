@@ -169,6 +169,11 @@ try {
   browser = await chromium.launch();
   const page = await browser.newPage();
   assert.equal((await page.goto(url)).status(),200);
+  assert.equal(await page.locator('#statement-rehearsal').isVisible(),false);
+  assert.equal(await page.evaluate(async () => (await fetch('/statement-rehearsal/commit',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({opening:'2375.00',closing:'2550.00'})
+  })).status),404);
   const choice = page.getByLabel('Forecast opening');
   await choice.locator('option[value="2034-01-15"]').waitFor({state:'attached'});
   assert.equal(await choice.locator('option[value="2034-01-16"]').count(),0);
