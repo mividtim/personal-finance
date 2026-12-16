@@ -67,12 +67,20 @@
     </section>
     <section aria-labelledby="csv-forecast-heading">
       <h2 id="csv-forecast-heading">Isolated fictional forecast</h2>
-      <p>Reconcile a single-account fictional CSV to use its closing balance. The projection uses generated entries for the next 14 days.</p>
+      <p>Reconcile a single-account fictional CSV to use its closing balance. Choose a bundled fictional plan to project the next 14 days. Posted CSV rows are historical and only contribute to the reconciled opening.</p>
       <p id="csv-forecast-status" role="status"></p>
+      <p><label for="csv-forecast-plan">Bundled fictional plan</label>
+        <select id="csv-forecast-plan" autocomplete="off" disabled></select></p>
       <button type="button" id="run-csv-forecast" hidden>Run isolated forecast</button>
       <div id="csv-forecast" hidden>
         <p id="csv-forecast-source"></p>
+        <p>Sample only. The scheduled pay and bills are fictional.</p>
+        <p id="csv-forecast-window"></p>
+        <p id="csv-forecast-opening"></p>
         <p id="csv-forecast-low"></p>
+        <p id="csv-forecast-ending"></p>
+        <p id="csv-forecast-ignored"></p>
+        <ul id="csv-forecast-ignored-entries" aria-label="Ignored plan entries"></ul>
         <div class="table-scroll" role="region" aria-label="Projected balances" tabindex="0">
           <table>
             <thead><tr><th scope="col">Date</th><th scope="col">Entry</th><th scope="col">Change</th><th scope="col">Balance</th></tr></thead>
