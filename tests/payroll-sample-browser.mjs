@@ -43,6 +43,45 @@ export async function checkPayrollSample(browser) {
       platform: process.platform, release: release(), node: process.version, chromium: browser.version(),
       view, offline: true, javaScriptEnabled: false, disclosure, observed, requests
     }))
+    const toggle = page.getByText('Show the fictional checking forecast', { exact: true })
+    const activity = page.getByRole('table', { name: 'Checking activity' })
+    assert.equal(await activity.isVisible(), false)
+    await toggle.focus()
+    await toggle.press('Enter')
+    assert.equal(await activity.isVisible(), true)
+    const balances = await page.locator('.forecast-balances dd').allInnerTexts()
+    assert.deepEqual(balances, ['$10.00', '$4.00', '$11.51'])
+    const totals = await page.getByText(/in checking deposits through/).innerText()
+    assert.match(totals, /\$9\.51 in checking deposits through 2040-12-21/)
+    const tableRows = table => table.locator('tbody tr').evaluateAll(rows =>
+      rows.map(row => Array.from(row.cells, cell => cell.innerText)))
+    const activityRows = await tableRows(activity)
+    assert.deepEqual(activityRows, [
+      ['2040-12-13', 'Fictional expense', '-$6.00', '$4.00'],
+      ['2040-12-14', 'Payroll deposit', '$4.34', '$8.34'],
+      ['2040-12-18', 'Fictional expense', '-$2.00', '$6.34'],
+      ['2040-12-21', 'Payroll deposit', '$5.17', '$11.51']
+    ])
+    const excludedTable = page.getByRole('table', { name: 'Payroll amounts outside checking' })
+    const exclusions = await tableRows(excludedTable)
+    assert.deepEqual(exclusions, [
+      ['2040-12-14', '$2.17', '$2.00', '$0.51', '$1.01'],
+      ['2040-12-21', '$2.59', '$0.75', '$0.51', '$1.01']
+    ])
+    await toggle.click()
+    assert.equal(await activity.isVisible(), false)
+    await toggle.click()
+    await page.reload()
+    assert.equal(await activity.isVisible(), false)
+    assert.deepEqual(requests, ['GET ' + view, 'GET ' + view])
+    const storage = await context.storageState({ indexedDB: true })
+    assert.deepEqual(storage, { cookies: [], origins: [] })
+    console.log('PER-54 Chromium', JSON.stringify({
+      sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+      platform: process.platform, release: release(), node: process.version, chromium: browser.version(),
+      offline: true, javaScriptEnabled: false, collapsedOnLoadAndReload: true,
+      balances, totals, activityRows, exclusions, requests, storage
+    }))
   } finally {
     await context.close()
   }
