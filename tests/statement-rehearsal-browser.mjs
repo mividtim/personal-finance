@@ -107,7 +107,7 @@ try {
   assert.equal(snapshot(),'1|3|1|255000|f')
   page.off('request',watch)
   // Restore the original non-range forecast before checking import refusal and restart.
-  await page.getByRole('link',{name:'Open saved statement forecast'}).click()
+  await page.goto(server.url + '/?statement=2034-03-01')
   await wait(page,'#opening-status',verified)
   await wait(page,'#forecast',original)
   await closing.fill('2550.01')
