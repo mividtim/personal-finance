@@ -50,11 +50,14 @@ psql(`ALTER TABLE scheduled_entries ADD CONSTRAINT candidate_ci_refusal CHECK (d
 const directDescription = 'CI direct refusal 3b922480'
 const directId = '5ab9b9de-e592-478e-bf65-da9bdd82508e'
 const directAmount = '-75209638'
+const directDate = '2034-09-07'
+const forbiddenDate = '2035-10-29'
 const expectDirectDenial = (query, state) => {
   const result = spawnSync('psql',['-XAtw','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate',
     '-h','127.0.0.1','-p',port,'-U',user,'-d','easywind_synthetic',
     '-v','account=fictional-checking','-v','id='+directId,'-v','description='+directDescription,
-    '-v','delta='+directAmount], {
+    '-v','delta='+directAmount,'-v','date='+directDate,'-v','forbiddenDate='+forbiddenDate,
+    '-v','position=749358'], {
     input:query,encoding:'utf8',env:{PATH:process.env.PATH,PGPASSWORD:password}
   })
   assert.ok(result.status === 3 && new RegExp('ERROR:\\s+'+state+'\\b').test(result.stderr),
@@ -78,7 +81,8 @@ const dir = mkdtempSync(join(tmpdir(),'candidate-test-'))
 let browser, app, target, proxy, dropped = false, dropNext = false, output = '', proxyAssertion = owner
 const privateCanaries = [password,owner,other,cfg.pem,cfg.pem.split('\n')[1],
   refusalDescription,refusalCreate,refusalAmount,refusalId,committedDescription,retryDescription,
-  conflictDescription, 'fictional-checking',directDescription,directId,directAmount]
+  conflictDescription, 'fictional-checking',directDescription,directId,directAmount,
+  directDate,forbiddenDate]
 let candidateDbEvidence = ''
 const bundlePath = join(dir,'trusted.json')
 const material = (kid,pair,notBefore=now-60,notAfter=now+600) => ({kid,alg:'RS256',
@@ -228,8 +232,8 @@ try {
   await stop()
 
   psql(readFileSync('tests/candidate-create-role.sql','utf8'))
-  const directArgs = "($1,$2,DATE '2034-01-19',10,$3,$4)"
-  const bindDirect = String.raw` \bind :account :id :description :delta
+  const directArgs = '($1,$2,$3,$4,$5,$6)'
+  const bindDirect = String.raw` \bind :account :id :date :position :description :delta
 \g
 `
   for (const sql of [
@@ -242,7 +246,7 @@ try {
     'SELECT * FROM public.workbook_entries;',
     'SELECT public.submit_scheduled_create'+directArgs+bindDirect
   ]) expectDirectDenial(sql,'42501')
-  expectDirectDenial("SELECT public.candidate_scheduled_create($1,DATE '2035-01-19',10,$2,$3)" + String.raw` \bind :id :description :delta
+  expectDirectDenial('SELECT public.candidate_scheduled_create($1,$2,$3,$4,$5)' + String.raw` \bind :id :forbiddenDate :position :description :delta
 \g
 `,'22023')
   await start(create)
