@@ -12,14 +12,14 @@ jobs:
           POSTGRES_DB: easywind_synthetic
           POSTGRES_PASSWORD: disposable-ci-only
         ports:
-          - 5432/tcp
+          - 55432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d easywind_synthetic"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
     env:
-      SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+      SCHEDULE_DB_PORT: '55432'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

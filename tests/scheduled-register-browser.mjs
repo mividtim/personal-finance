@@ -46,6 +46,7 @@ try {
   await save("Internet's bill", '2034-01-16', '-700.12', '5')
   await page.getByRole('button', {name:'Edit Paycheck'}).click()
   await save('Paycheck', '2034-01-15', '300.11', '9')
+  assert.deepEqual((await rows()).map(r => [r[0],r[2]]), [['2034-01-15','Paycheck'], ['2034-01-16',"Internet's bill"]])
   await page.getByRole('button', {name:'Edit Paycheck'}).click()
   await save('Paycheck', '2034-01-16', '300.11', '9')
   const expected = [
