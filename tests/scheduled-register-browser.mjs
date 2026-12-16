@@ -148,6 +148,7 @@ try {
     originalReceiptDelta:'-4201', editedRowDelta:'-4202'}))
   psql("SELECT create_scheduled_entry('fictional-checking','during-period','2034-01-14',1,'During statement',-10000)")
   psql("SELECT create_scheduled_entry('fictional-checking','on-close','2034-01-15',1,'On close date',-20000)")
+  psql("SELECT create_scheduled_entry('fictional-checking','beyond-horizon','2035-01-01',1,'Beyond horizon',-99999)")
   await nextPage.reload()
   const choice = nextPage.getByLabel('Forecast opening')
   await choice.locator('option[value="2034-01-15"]').waitFor({state:'attached'})

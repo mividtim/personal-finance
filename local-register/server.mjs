@@ -36,7 +36,7 @@ const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   FROM read_scheduled_entries(:'account')`
 const read = () => sql(entryQuery + ';')
 const readRegister = () => sql(`SELECT json_build_object(
-  'entries', (${entryQuery}),
+  'entries', (${entryQuery} WHERE effective <= DATE '2034-12-31'),
   'closes', (SELECT coalesce(json_agg(json_build_object(
     'date', to_char(period_end, 'YYYY-MM-DD'),
     'balance', CASE WHEN NOT needs_review THEN approved_balance::text END
