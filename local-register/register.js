@@ -4,6 +4,7 @@ const save = document.querySelector('#save')
 const cancel = document.querySelector('#cancel')
 const statusLine = document.querySelector('#status')
 const table = document.querySelector('#entries')
+const cancellationRehearsal = table.hasAttribute('data-cancellation-rehearsal')
 const summary = document.querySelector('#forecast')
 const openingForm = document.querySelector('#opening-form')
 const openingChoice = document.querySelector('#opening-choice')
@@ -207,7 +208,7 @@ async function refresh(compare = false) {
     })
     const effects = display.filter(entry => {
       const check = tracked.get(entry.id)
-      return valid && !review && (check ? check.delta !== null : !selected || entry.date > selected)
+      return !entry.cancelled && valid && !review && (check ? check.delta !== null : !selected || entry.date > selected)
     })
     const {balance, minimum, running} = projectEffects(opening, effects)
     const rows = display.map(entry => {
@@ -215,7 +216,8 @@ async function refresh(compare = false) {
       const included = running.has(entry)
       const row = document.createElement('tr')
       for (const value of [entry.date, check?.date ? '—' : entry.position,
-        check ? entry.description + ' (' + checkLabels[check.state] + ')' : entry.description,
+        check ? entry.description + ' (' + checkLabels[check.state] + ')' :
+          entry.description + (entry.cancelled ? ' (Cancelled)' : ''),
         formatExactUsdCents(entry.delta), included ? formatExactUsdCents(running.get(entry)) : '—']) {
         row.insertCell().textContent = value
       }
@@ -236,7 +238,14 @@ async function refresh(compare = false) {
         form.elements.date.focus()
       }
       const action = row.insertCell()
-      if (!check) action.append(edit)
+      if (!check && !entry.cancelled) action.append(edit)
+      if (cancellationRehearsal && !entry.tracking && !check && BigInt(entry.delta) < 0n) {
+        const change = document.createElement('button')
+        change.textContent = entry.cancelled ? 'Restore payment' : 'Cancel payment'
+        change.setAttribute('aria-label', change.textContent + ': ' + entry.description)
+        change.onclick = () => changeCancellation(entry, !entry.cancelled)
+        action.append(change)
+      }
       return row
     })
     table.replaceChildren(...rows)
@@ -250,7 +259,7 @@ async function refresh(compare = false) {
           ' · Forecast starts ' + nextDay + (hasRange() ? ' · Ends ' + params.get('end') : '') :
         'Fictional sample opening $1,000.00 (not a verified statement close)'
       const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
-      const omitted = selected ? entries.filter(entry => !tracked.has(entry.id) && entry.date <= selected).length : 0
+      const omitted = selected ? entries.filter(entry => !entry.cancelled && !tracked.has(entry.id) && entry.date <= selected).length : 0
       const limitedScope = checks.length ? 'Tracked checks plus future scheduled items only.' : 'Future scheduled items only.'
       scopeNote.textContent = selected ? limitedScope + ' This is not verified spendable cash.' +
         (omitted ? ' Scheduled entries on or before the close not included: ' + omitted +
@@ -269,10 +278,39 @@ async function refresh(compare = false) {
     }
     document.querySelector('#default-horizon').textContent = hasRange() ? 'Custom forecast range · Reserve $500.00' : '2034 forecast · Reserve $500.00'
     save.disabled = false
+    return entries
   } finally {
     await refreshSavedCloses()
     lockOpening(false)
     if (worksheetButton) worksheetButton.disabled = !(worksheetApplicable && rangeApplied)
+  }
+}
+
+async function changeCancellation(entry, cancelled) {
+  if (save.disabled || pending || editing) return
+  save.disabled = true
+  lockOpening(true)
+  if (worksheetButton) worksheetButton.disabled = true
+  statusLine.textContent = 'Checking payment status…'
+  let confirmed = false
+  let refused
+  try {
+    const response = await fetch('/scheduled/cancellation', {method:'PUT',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:entry.id, cancelled})})
+    const result = await response.json()
+    confirmed = response.ok && result.cancelled === cancelled
+    if (response.status === 409 || response.status === 404) refused = result.error
+  } catch {}
+  try {
+    const snapshot = await refresh()
+    const updated = snapshot?.find(row => row.id === entry.id)
+    statusLine.textContent = confirmed && updated?.cancelled === cancelled
+      ? (cancelled ? 'Payment cancelled.' : 'Payment restored.')
+      : refused ?? 'Change not confirmed. Check the refreshed payment status before trying again.'
+  } catch {
+    table.replaceChildren()
+    clearForecast('Payment status is unavailable. Reopen the register to check.')
+    statusLine.textContent = 'Change not confirmed in the register. Reopen it before trying again.'
   }
 }
 
@@ -296,7 +334,7 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
   const {staged, excluded} = worksheet
   const counts = staged.length + ' staged · ' + excluded + ' excluded'
   const key = entry => JSON.stringify([entry.date, entry.description.trim(), BigInt(entry.delta).toString()])
-  const savedKeys = new Set([...entries, ...effects].map(key))
+  const savedKeys = new Set([...entries.filter(entry => !entry.cancelled), ...effects].map(key))
   if (staged.some(entry => savedKeys.has(key(entry)))) {
     worksheetStatus.textContent = prefix + counts + ' · Comparison withheld: potential duplicate of a saved scheduled entry.'
     return
