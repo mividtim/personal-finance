@@ -608,3 +608,105 @@ async function reviewPostedMatch(id, button) {
     button.disabled = false
   }
 }
+
+const monthlyForm = document.querySelector('#monthly-create')
+if (monthlyForm) {
+  const monthlyKey = 'monthly-create:fictional-checking'
+  const inputs = monthlyForm.querySelector('fieldset')
+  const button = monthlyForm.querySelector('[data-monthly-save]')
+  const message = monthlyForm.querySelector('[role="status"]')
+  let preview = null
+  let pendingBill = null
+  let storageAvailable = true
+  const submit = (url, data) => fetch(url, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+  })
+  const unconfirmed = () => {
+    inputs.disabled = true
+    button.hidden = false
+    button.textContent = 'Retry same monthly save'
+    message.textContent = 'Monthly save not confirmed. Retry the same save before entering another bill.'
+  }
+  try {
+    pendingBill = JSON.parse(sessionStorage.getItem(monthlyKey))
+    if (pendingBill) {
+      for (const name of ['start','end','delta']) monthlyForm.elements[name].value = pendingBill[name]
+      unconfirmed()
+    }
+  } catch {
+    storageAvailable = false
+    message.textContent = 'Retry storage is unavailable. No monthly bill will be sent.'
+  }
+  monthlyForm.addEventListener('input', () => {
+    preview = null
+    button.hidden = true
+    message.textContent = ''
+  })
+  monthlyForm.addEventListener('submit', async event => {
+    event.preventDefault()
+    if (pendingBill || inputs.disabled || !storageAvailable) return
+    preview = null
+    button.hidden = true
+    const data = Object.fromEntries(new FormData(monthlyForm))
+    inputs.disabled = true
+    try {
+      const response = await submit('/scheduled/monthly/preview', data)
+      const result = await response.json()
+      if (!response.ok) {
+        message.textContent = response.status === 400 ? result.error : 'Monthly preview unavailable.'
+        return
+      }
+      preview = data
+      message.textContent = 'Estimate: ' + formatExactUsdCents(result.delta) + ' per month. First ' +
+        result.first + '; last ' + result.last + '. Not saved.'
+      button.hidden = false
+    } catch {
+      message.textContent = 'Monthly preview unavailable.'
+    } finally {
+      inputs.disabled = false
+    }
+  })
+  button.addEventListener('click', async () => {
+    if ((!preview && !pendingBill) || button.disabled || !storageAvailable) return
+    button.disabled = true
+    inputs.disabled = true
+    try {
+      if (!pendingBill) {
+        const next = {...preview, id:'bill-' + crypto.randomUUID()}
+        try {
+          sessionStorage.setItem(monthlyKey, JSON.stringify(next))
+        } catch {
+          message.textContent = 'Retry storage is unavailable. No monthly bill was sent.'
+          return
+        }
+        pendingBill = next
+      }
+      const response = await submit('/scheduled/monthly', pendingBill)
+      const result = await response.json()
+      if (response.status === 400 || response.status === 409) {
+        sessionStorage.removeItem(monthlyKey)
+        pendingBill = null
+        message.textContent = result.error
+      } else if (response.ok && result.id === pendingBill.id) {
+        sessionStorage.removeItem(monthlyKey)
+        pendingBill = null
+        monthlyForm.reset()
+        message.textContent = 'Monthly bill saved.'
+        try { await refresh() } catch {
+          message.textContent = 'Monthly bill saved. Reload to check the updated forecast.'
+        }
+      } else unconfirmed()
+    } catch {
+      if (pendingBill) unconfirmed()
+      else message.textContent = 'Monthly bill could not be sent.'
+    } finally {
+      preview = null
+      button.disabled = false
+      if (!pendingBill) {
+        inputs.disabled = false
+        button.hidden = true
+        button.textContent = 'Save monthly bill'
+      }
+    }
+  })
+}
