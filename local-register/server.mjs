@@ -43,6 +43,7 @@ const cancellationRehearsal = !candidate && !owner && process.env.SCHEDULE_CANCE
 const checkIntentRehearsal = !candidate && !owner && process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1'
 const monthlyRehearsal = !candidate && !owner && process.env.SCHEDULE_MONTHLY_REHEARSAL === '1'
 const monthlyCreate = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_CREATE_REHEARSAL === '1'
+const monthlySkip = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_SKIP_REHEARSAL === '1'
 const monthlyLimit = 256
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
@@ -166,11 +167,16 @@ const readRange = (statement, end) => sql(`
     SELECT m.* FROM bounds b JOIN selected_close c ON NOT c.needs_review
     CROSS JOIN LATERAL public.read_monthly_checking_debits(b.account, b.opening + 1, b.ending) m
     LIMIT ${monthlyLimit + 1}
-  )` : ''}
+  )${monthlySkip ? `, active_monthly AS (
+    SELECT a.* FROM bounds b JOIN selected_close c ON NOT c.needs_review
+    CROSS JOIN LATERAL public.read_active_monthly_checking_debits(b.account, b.opening + 1, b.ending) a
+    WHERE (SELECT count(*) FROM monthly) <= ${monthlyLimit}
+  )` : ''}` : ''}
   SELECT json_build_object(
     ${monthlyRehearsal ? `'monthly', (SELECT CASE WHEN count(*) <= ${monthlyLimit}
       THEN coalesce(json_agg(json_build_object(
         'id', occurrence_id, 'date', to_char(effective, 'YYYY-MM-DD'), 'delta', delta::text
+        ${monthlySkip ? ", 'skipped', NOT EXISTS (SELECT FROM active_monthly a WHERE a.occurrence_id = monthly.occurrence_id)" : ''}
       ) ORDER BY effective, (occurrence_id->>2) COLLATE "C"), '[]'::json)
       END FROM monthly),` : ''}
     'entries', (${entryQuery.replace(":'account'", '$1')}
@@ -261,6 +267,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && assets.has(assetPath) && !((candidate || owner) && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
       let content = await readFile(new URL(file, import.meta.url), 'utf8')
+      if (monthlySkip && assetPath === '/') {
+        content = content.replace('<tbody id="entries"', '<tbody id="entries" data-monthly-skip-rehearsal')
+      }
       if (monthlyCreate && assetPath === '/') {
         content = content.replace('<form id="entry">', `<form id="monthly-create">
           <h2>Create a fictional monthly bill</h2>
@@ -419,6 +428,49 @@ const server = createServer(async (req, res) => {
         ELSE 'unavailable' END`, data, true)).trim()
       if (!['accepted','replayed'].includes(result)) return send(409, {error:'Match not confirmed. Review the refreshed register.'})
       return send(200, {result})
+    }
+    if (req.url === '/scheduled/monthly/occurrence') {
+      if (!monthlySkip) return send(404, {error:'Not found.'})
+      if (req.method !== 'PUT') return send(405, {error:'Method not allowed.'})
+      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin() ||
+          req.headers['content-type'] !== 'application/json') return send(403, {error:'Use the local register.'})
+      let data
+      try { data = await body(req) } catch { return send(400, {error:'Invalid monthly occurrence.'}) }
+      if (!data || Object.keys(data).sort().join(',') !== 'end,expected,id,skipped,statement' ||
+          !Array.isArray(data.id) || data.id.length !== 4 || data.id[0] !== 'monthly-checking' ||
+          data.id[1] !== account || typeof data.id[2] !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(data.id[2]) ||
+          typeof data.expected !== 'boolean' || typeof data.skipped !== 'boolean' || data.expected === data.skipped ||
+          [data.statement, data.end, data.id[3]].some(day => typeof day !== 'string' || !Number.isFinite(calendarDay(day))) ||
+          data.id[3] <= data.statement || data.id[3] > data.end ||
+          (calendarDay(data.end) - calendarDay(data.statement)) / 86400000 > 366) {
+        return send(400, {error:'Invalid monthly occurrence.'})
+      }
+
+      // Serialize fixture-route changes to this series before reading state.
+      // The second statement gets a fresh READ COMMITTED snapshot after waiting.
+      const result = (await sql(`BEGIN ISOLATION LEVEL READ COMMITTED;
+        SELECT 1 FROM public.monthly_checking_debits
+        WHERE account = :'account' AND series_id = :'series' FOR UPDATE;
+        SELECT CASE WHEN EXISTS (
+          SELECT FROM public.read_statement_closes(:'account')
+          WHERE period_end = :'statement'::date AND NOT needs_review
+        ) AND (SELECT count(*) FROM (
+          SELECT FROM public.read_monthly_checking_debits(:'account', :'statement'::date + 1, :'end'::date)
+          LIMIT ${monthlyLimit + 1}
+        ) bounded) <= ${monthlyLimit} AND EXISTS (
+          SELECT FROM public.read_monthly_checking_debits(:'account', :'day'::date, :'day'::date)
+          WHERE occurrence_id = :'key'::jsonb
+        ) AND coalesce((
+          SELECT skipped FROM public.monthly_checking_occurrence_skips
+          WHERE account = :'account' AND series_id = :'series' AND nominal_day = :'day'::date
+        ), false) = :'expected'::boolean THEN
+          public.set_monthly_checking_occurrence_skip(:'account', :'key'::jsonb, :'skipped'::boolean)
+        ELSE 'conflict' END;
+        COMMIT;`, {statement:data.statement, end:data.end, day:data.id[3], series:data.id[2],
+          key:JSON.stringify(data.id), expected:data.expected, skipped:data.skipped}, true)).trim().split('\n')
+      if (result.at(-1) !== 'COMMIT') throw new Error()
+      if (result.at(-2) !== 'accepted') return send(409, {error:'Monthly occurrence changed or is unavailable.'})
+      return send(200, {id:data.id, skipped:data.skipped})
     }
     if (req.url === '/scheduled/monthly' || req.url === '/scheduled/monthly/preview') {
       if (!monthlyCreate) return send(404, {error:'Not found.'})
