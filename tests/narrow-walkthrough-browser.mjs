@@ -208,6 +208,18 @@ try {
   assert.deepEqual(monthEnds.at(-1), ['2033-12-31', '$7,689.96', '$11,079.97'])
   console.log('PER-57 Maple', JSON.stringify({ workbook, result, monthEnds, risk: await read('#restaurant-cash-risk') }))
   await checkWidth('Maple loaded')
+  const cashPath = label('Maple monthly cash path')
+  await press('Tab')
+  await focused(cashPath)
+  for (let i = 0; i < 3; i++) await press('ArrowRight')
+  await page.waitForFunction(() => {
+    const scroller = document.activeElement
+    const lastValue = scroller.querySelector('tbody tr:last-child td:last-child')
+    return scroller.scrollLeft > 0 &&
+      lastValue?.getBoundingClientRect().right <= scroller.getBoundingClientRect().right + 1
+  })
+  console.log('PER-57 Maple cash path scrolled by keyboard', await cashPath.evaluate(el => el.scrollLeft))
+  await checkWidth('Maple after keyboard cash-path scroll')
   const breakdown = page.locator('#restaurant-breakdown summary')
   await tabTo(breakdown)
   await press('Enter')
@@ -225,6 +237,7 @@ try {
   assert.equal(await fixture.inputValue(), 'forecast')
   assert.equal(await target.inputValue(), '10000')
   assert.equal(await page.locator('#full-year-cash-path').isVisible(), false)
+  await checkWidth('Maple reloaded')
   console.log('PER-57 Maple reload restored default fixture and target')
 
   assert.deepEqual(errors, [])
