@@ -124,6 +124,7 @@ try {
     SCHEDULE_CANCELLATION_REHEARSAL:'1',
     SCHEDULE_CHECK_INTENT_REHEARSAL:'1',
     SCHEDULE_MONTHLY_REHEARSAL:'1',
+    SCHEDULE_MONTHLY_CREATE_REHEARSAL:'1',
     SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
     MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
@@ -231,6 +232,10 @@ try {
   await reopened.getByText(committedDescription,{exact:true}).waitFor()
   assert.equal(await reopened.getByText('Outside horizon',{exact:true}).count(),0)
   assert.equal(await reopened.getByText('Other account only',{exact:true}).count(),0)
+  assert.equal(await reopened.locator('#monthly-create').count(),0)
+  assert.equal(await write({},'POST','/scheduled/monthly'),404)
+  assert.equal(await write({},'POST','/scheduled/monthly/preview'),404)
+  console.log('Signed candidate denied both monthly bill endpoints and omitted the form even with fixture flags enabled.')
   assert.equal(await reopened.locator('#statement-rehearsal').count(),0)
   assert.equal(await reopened.locator('[data-cancellation-rehearsal]').count(),0)
   assert.equal(await reopened.getByRole('button',{name:/^(Cancel|Restore) payment/}).count(),0)

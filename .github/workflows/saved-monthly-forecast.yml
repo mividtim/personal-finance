@@ -38,3 +38,7 @@ jobs:
             -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/007-scheduled-cancellation.sql -f db/008-monthly-checking.sql -f tests/saved-monthly-fixture.sql >/dev/null 2>&1
       - name: Exercise fictional saved monthly forecast in Chromium
         run: node tests/saved-monthly-browser.mjs
+      - name: Create and retry a fictional monthly bill in Chromium
+        env:
+          MONTHLY_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: node tests/create-monthly-browser.mjs

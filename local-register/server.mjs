@@ -42,6 +42,7 @@ const cedarWorksheetRehearsal = !candidate && !owner && process.env.SCHEDULE_STA
 const cancellationRehearsal = !candidate && !owner && process.env.SCHEDULE_CANCELLATION_REHEARSAL === '1'
 const checkIntentRehearsal = !candidate && !owner && process.env.SCHEDULE_CHECK_INTENT_REHEARSAL === '1'
 const monthlyRehearsal = !candidate && !owner && process.env.SCHEDULE_MONTHLY_REHEARSAL === '1'
+const monthlyCreate = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_CREATE_REHEARSAL === '1'
 const monthlyLimit = 256
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
@@ -218,6 +219,25 @@ function valid(v, edit) {
       /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/).test(v.id)
 }
 
+// Monthly bill identities are deliberately disjoint from manual create UUIDs.
+function monthlyBill(data, save) {
+  if (!data || Object.keys(data).sort().join(',') !== (save ? 'delta,end,id,start' : 'delta,end,start') ||
+      !['start','end','delta'].every(key => typeof data[key] === 'string') ||
+      (save && (typeof data.id !== 'string' || !/^bill-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(data.id))) ||
+      !/^-[1-9]\d{0,18}$/.test(data.delta) || BigInt(data.delta) < -9223372036854775808n) return null
+  const span = (calendarDay(data.end) - calendarDay(data.start)) / 86400000
+  if (!Number.isInteger(span) || span < 0 || span > 366) return null
+  const [year, month, day] = data.end.split('-').map(Number)
+  const original = Number(data.start.slice(8))
+  const daysIn = (y,m) => m === 2 ? (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28) :
+    [4,6,9,11].includes(m) ? 30 : 31
+  const previous = day < Math.min(original, daysIn(year, month))
+  const y = year - (previous && month === 1 ? 1 : 0)
+  const m = previous ? (month === 1 ? 12 : month - 1) : month
+  const pad = (n,width) => String(n).padStart(width,'0')
+  return {first:data.start, last:pad(y,4)+'-'+pad(m,2)+'-'+pad(Math.min(original, daysIn(y,m)),2), delta:data.delta}
+}
+
 const server = createServer(async (req, res) => {
   const send = (status, value, type = 'application/json') => {
     res.writeHead(status, {'Content-Type': type, 'Cache-Control': 'no-store',
@@ -241,6 +261,21 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && assets.has(assetPath) && !((candidate || owner) && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
       let content = await readFile(new URL(file, import.meta.url), 'utf8')
+      if (monthlyCreate && assetPath === '/') {
+        content = content.replace('<form id="entry">', `<form id="monthly-create">
+          <h2>Create a fictional monthly bill</h2>
+          <p>Planned debit only. This does not send a payment or change posted history.</p>
+          <fieldset>
+            <p><label>First bill date <input name="start" type="date" required></label></p>
+            <p><label>Repeat through <input name="end" type="date" required></label></p>
+            <p><label>Debit in signed cents <input name="delta" type="text" maxlength="20" placeholder="-2301" required></label></p>
+            <button type="submit">Preview monthly bill</button>
+          </fieldset>
+          <button type="button" data-monthly-save hidden>Save monthly bill</button>
+          <p role="status"></p>
+        </form>
+        <form id="entry">`)
+      }
       if (cancellationRehearsal && assetPath === '/') {
         content = content.replace('<tbody id="entries">', '<tbody id="entries" data-cancellation-rehearsal>')
       }
@@ -384,6 +419,34 @@ const server = createServer(async (req, res) => {
         ELSE 'unavailable' END`, data, true)).trim()
       if (!['accepted','replayed'].includes(result)) return send(409, {error:'Match not confirmed. Review the refreshed register.'})
       return send(200, {result})
+    }
+    if (req.url === '/scheduled/monthly' || req.url === '/scheduled/monthly/preview') {
+      if (!monthlyCreate) return send(404, {error:'Not found.'})
+      if (req.method !== 'POST') return send(405, {error:'Method not allowed.'})
+      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin() ||
+          req.headers['content-type'] !== 'application/json') return send(403, {error:'Use the local register.'})
+      let data
+      try { data = await body(req) } catch { return send(400, {error:'Invalid monthly bill.'}) }
+      const save = req.url === '/scheduled/monthly'
+      const estimate = monthlyBill(data, save)
+      if (!estimate) return send(400, {error:'Enter a negative debit in exact cents and an inclusive range up to 366 days.'})
+      if (!save) return send(200, estimate)
+
+      // Two READ COMMITTED statements: if a concurrent insert won the
+      // uniqueness race, SELECT receives a fresh snapshot after that wait.
+      // No updates, receipts table, new grants, or non-monthly writes.
+      const result = (await sql(`BEGIN ISOLATION LEVEL READ COMMITTED;
+        INSERT INTO public.monthly_checking_debits (account, series_id, starts_on, ends_on, delta)
+        VALUES (:'account', :'id', :'start'::date, :'end'::date, :'delta'::bigint)
+        ON CONFLICT (account, series_id) DO NOTHING;
+        SELECT CASE WHEN starts_on = :'start'::date AND ends_on = :'end'::date AND delta = :'delta'::bigint
+          THEN 'confirmed' ELSE 'conflict' END
+        FROM public.monthly_checking_debits WHERE account = :'account' AND series_id = :'id';
+        COMMIT;`, data, true)).trim().split('\n')
+      if (result.at(-1) !== 'COMMIT') throw new Error()
+      if (result.at(-2) === 'conflict') return send(409, {error:'Monthly bill ID already used with different values.'})
+      if (result.at(-2) !== 'confirmed') throw new Error()
+      return send(200, {id:data.id, ...estimate})
     }
     if (req.url === '/scheduled/cancellation') {
       if (!cancellationRehearsal) return send(404, {error:'Not found.'})

@@ -253,3 +253,15 @@ before manual items on the same day. Monthly ties use the series ID order.
 The close day is excluded and the range end included. More than 256 occurrences
 withholds the entire forecast; shorten the range to retry. The default range,
 flag-off mode and signed-owner candidate do not read these occurrences.
+
+### Synthetic monthly bill creation
+
+On the disposable fixture register only, set both `SCHEDULE_MONTHLY_REHEARSAL=1`
+and `SCHEDULE_MONTHLY_CREATE_REHEARSAL=1`. Give the new bill a first date,
+an inclusive end no more than 366 days away, and an exact negative amount in
+cents (for example, `-1027`). Preview shows the first and last planned dates
+without saving. Explicit save confirms the immutable series; apply an approved
+close and date range to see its persisted occurrences. An uncertain save can
+be retried with the same identifier after reloading the same browser tab.
+There are no edit/cancel actions, bank instructions, history writes, or
+monthly creation routes in either signed-owner mode or static hosting.

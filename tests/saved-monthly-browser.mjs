@@ -81,6 +81,7 @@ try {
   await apply('2034-02-28')
   await exact(100000n - 2301n - 3n*cents)
   console.log('Reload matched, shorter range omitted March, 257 occurrences withheld all balances and cleared prior rows, reopening the shorter range recovered.')
+  sql("DELETE FROM monthly_checking_debits WHERE account = 'fictional-checking' AND series_id LIKE 'overflow-%'")
   stage = 'flag-off parity'
   const disabled = await start('0')
   await page.goto(disabled)
