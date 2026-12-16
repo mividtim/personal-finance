@@ -358,7 +358,8 @@ async function refresh(compare = false) {
 }
 
 async function changeMonthlyOccurrence(entry) {
-  if (save.disabled || pending || editing || changingRehearsal || !rangeApplied || !hasRange()) return
+  if (save.disabled || pending || editing || changingRehearsal || !hasRange() ||
+      rangeForm.elements.close.value !== selected || rangeForm.elements.end.value !== params.get('end')) return
   changingRehearsal = true
   save.disabled = true
   lockOpening(true)
