@@ -149,7 +149,7 @@ try {
     originalReceiptDelta:'-4201', editedRowDelta:'-4202'}))
   psql("SELECT create_scheduled_entry('fictional-checking','during-period','2034-01-14',1,'During statement',-10000)")
   psql("SELECT create_scheduled_entry('fictional-checking','on-close','2034-01-15',1,'On close date',-20000)")
-  psql("SELECT create_scheduled_entry('fictional-checking','beyond-horizon','2035-01-01',1,'Beyond horizon',-99999)")
+  psql("SELECT create_scheduled_entry('fictional-checking','beyond-horizon','2035-01-03',1,'Beyond horizon',-99999)")
   await nextPage.reload()
   const choice = nextPage.getByLabel('Forecast opening')
   await choice.locator('option[value="2034-01-15"]').waitFor({state:'attached'})
@@ -297,7 +297,7 @@ try {
       .map(row => [0,2,4].map(column => row.cells[column].textContent))
       .filter(([, , balance]) => balance !== '—'))
     assert.deepEqual(actual, expectedRows)
-    assert.equal(await rangePage.locator('#entries').getByText(/Past requested end|Other account winter/).count(), 0)
+    assert.equal(await rangePage.locator('#entries').getByText(/Past requested end|Beyond horizon|Other account winter/).count(), 0)
   }
   await openDate.fill('2034-12-30')
   await endDate.fill('2035-01-02')
