@@ -11,6 +11,21 @@ import {chromium} from 'playwright'
 
 const port = process.env.SCHEDULE_DB_PORT
 const user = 'easywind_candidate_ci'
+const container = process.env.CANDIDATE_POSTGRES_CONTAINER
+if (!container) throw new Error('Disposable candidate PostgreSQL container required for log check.')
+const dbLogs = () => {
+  const logs = spawnSync('docker',['logs',container],{encoding:'utf8',maxBuffer:4*1024*1024})
+  if (logs.status !== 0) throw new Error('Could not read disposable PostgreSQL logs.')
+  return logs.stdout + logs.stderr
+}
+const settings = {
+  log_statement:'none', log_duration:'off', log_min_duration_statement:'-1',
+  log_min_duration_sample:'-1', log_transaction_sample_rate:'0',
+  log_parameter_max_length:'0', log_parameter_max_length_on_error:'0',
+  log_error_verbosity:'terse', log_min_messages:'error'
+}
+const setupLogProfile = () => psql(Object.entries(settings).map(([name,value]) =>
+  `ALTER ROLE ${user} IN DATABASE easywind_synthetic SET ${name} = '${value}';`).join('\n'))
 const password = randomBytes(24).toString('hex')
 const psql = input => execFileSync('psql', ['-XAtw','-v','ON_ERROR_STOP=1',
   '-h','127.0.0.1','-p',port,'-U','postgres','-d','easywind_synthetic'], {
@@ -23,7 +38,31 @@ psql(`CREATE ROLE ${user} LOGIN PASSWORD '${password}';
   ` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user)
   .replace("USING (account = 'fictional-checking');",
     "USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');"))
-const asApp = query => psql(`SET ROLE ${user}; ${query}`)
+setupLogProfile()
+const committedDescription = "CI committed quote ' slash \\ b819df19"
+const retryDescription = 'CI replayed write 8af2bc1f'
+const refusalDescription = 'CI scheduled write refusal f230dc972'
+const refusalCreate = 'CI scheduled create refusal bc902df51'
+const conflictDescription = 'CI conflicting retry payload e628f4c0'
+const refusalAmount = '-86502147'
+const refusalId = '6dfdbe8c-8a63-4d67-91fe-5bb99031a783'
+psql(`ALTER TABLE scheduled_entries ADD CONSTRAINT candidate_ci_refusal CHECK (delta <> ${refusalAmount});`)
+const directDescription = 'CI direct refusal 3b922480'
+const directId = '5ab9b9de-e592-478e-bf65-da9bdd82508e'
+const directAmount = '-75209638'
+const directDate = '2034-09-07'
+const forbiddenDate = '2035-10-29'
+const expectDirectDenial = (query, state) => {
+  const result = spawnSync('psql',['-XAtw','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate',
+    '-h','127.0.0.1','-p',port,'-U',user,'-d','easywind_synthetic',
+    '-v','account=fictional-checking','-v','id='+directId,'-v','description='+directDescription,
+    '-v','delta='+directAmount,'-v','date='+directDate,'-v','forbiddenDate='+forbiddenDate,
+    '-v','position=749358'], {
+    input:query,encoding:'utf8',env:{PATH:process.env.PATH,PGPASSWORD:password}
+  })
+  assert.ok(result.status === 3 && new RegExp('ERROR:\\s+'+state+'\\b').test(result.stderr),
+    'Dedicated role did not return the expected generic SQLSTATE.')
+}
 const current = () => psql("SELECT delta FROM scheduled_entries WHERE id='candidate-edit';").trim()
 const keys = generateKeyPairSync('rsa',{modulusLength:2048})
 const cfg = {issuer:'https://fixture-access.example',audience:'candidate',ownerSubject:'owner',
@@ -40,7 +79,11 @@ const owner = token('owner'), other = token('non-owner')
 const header = 'cf-access-jwt-assertion', localHost = '127.0.0.1:4180'
 const dir = mkdtempSync(join(tmpdir(),'candidate-test-'))
 let browser, app, target, proxy, dropped = false, dropNext = false, output = '', proxyAssertion = owner
-const privateCanaries = [password,owner,other,cfg.pem,cfg.pem.split('\n')[1]]
+const privateCanaries = [password,owner,other,cfg.pem,cfg.pem.split('\n')[1],
+  refusalDescription,refusalCreate,refusalAmount,refusalId,committedDescription,retryDescription,
+  conflictDescription, 'fictional-checking',directDescription,directId,directAmount,
+  directDate,forbiddenDate]
+let candidateDbEvidence = ''
 const bundlePath = join(dir,'trusted.json')
 const material = (kid,pair,notBefore=now-60,notAfter=now+600) => ({kid,alg:'RS256',
   pem:pair.publicKey.export({type:'spki',format:'pem'}),notBefore,notAfter})
@@ -156,16 +199,32 @@ try {
   const page = await open()
   const row = page.locator('#entries tr').filter({hasText:'Candidate seed'})
   await row.getByRole('button',{name:'Edit'}).click()
-  await page.locator('[name=description]').fill('Candidate persisted edit')
+  await page.locator('[name=description]').fill(committedDescription)
   await page.locator('[name=amount]').fill('-3.45')
   await page.getByRole('button',{name:/save/i}).click()
   await page.getByText('Saved to the database.',{exact:true}).waitFor()
   assert.equal(current(),'-345')
+  const editLogsBefore = dbLogs()
+  await page.getByText(committedDescription,{exact:true}).locator('..')
+    .getByRole('button',{name:'Edit'}).click()
+  await page.locator('[name=description]').fill(refusalDescription)
+  await page.locator('[name=amount]').fill('-865021.47')
+  await page.getByRole('button',{name:/save/i}).click()
+  await page.getByText(/Save not confirmed/).waitFor()
+  assert.equal(current(),'-345')
+  candidateDbEvidence += dbLogs().slice(editLogsBefore.length)
+  // A running app must refuse a newly opened write session if the role's
+  // effective settings drift. A restart with that configuration also fails.
+  psql(`ALTER ROLE ${user} IN DATABASE easywind_synthetic SET log_parameter_max_length_on_error = -1;`)
+  assert.equal(await write({},'PUT','/scheduled',body),503)
+  assert.equal(current(),'-345')
   await page.close()
   await stop()
+  refuse({})
+  setupLogProfile()
   await start()
   const reopened = await open()
-  await reopened.getByText('Candidate persisted edit',{exact:true}).waitFor()
+  await reopened.getByText(committedDescription,{exact:true}).waitFor()
   assert.equal(await reopened.getByText('Outside horizon',{exact:true}).count(),0)
   assert.equal(await reopened.getByText('Other account only',{exact:true}).count(),0)
   assert.equal(await reopened.locator('#statement-rehearsal').count(),0)
@@ -173,18 +232,25 @@ try {
   await stop()
 
   psql(readFileSync('tests/candidate-create-role.sql','utf8'))
-  const direct = "('fictional-checking','00000000-0000-4000-8000-000000000001','2034-01-19',10,'Synthetic database check',-400)"
+  const directArgs = '($1,$2,$3,$4,$5,$6)'
+  const bindDirect = String.raw` \bind :account :id :date :position :description :delta
+\g
+`
   for (const sql of [
-    'INSERT INTO public.scheduled_entries VALUES '+direct,
-    'DELETE FROM public.scheduled_entries',
-    "INSERT INTO public.scheduled_create_receipts VALUES ('fictional-checking','x','{}')",
-    'SELECT original FROM public.scheduled_create_receipts',
-    'SELECT * FROM public.workbook_entries',
-    'SELECT public.submit_scheduled_create'+direct,
-    "SELECT public.candidate_scheduled_create('00000000-0000-4000-8000-000000000001','2035-01-19',10,'Invalid date',-400)"
-  ]) assert.throws(()=>asApp(sql))
+    'INSERT INTO public.scheduled_entries VALUES '+directArgs+bindDirect,
+    'DELETE FROM public.scheduled_entries;',
+    'INSERT INTO public.scheduled_create_receipts VALUES ($1,$2,$3)' + String.raw` \bind :account :id '{}'
+\g
+`,
+    'SELECT original FROM public.scheduled_create_receipts;',
+    'SELECT * FROM public.workbook_entries;',
+    'SELECT public.submit_scheduled_create'+directArgs+bindDirect
+  ]) expectDirectDenial(sql,'42501')
+  expectDirectDenial('SELECT public.candidate_scheduled_create($1,$2,$3,$4,$5)' + String.raw` \bind :id :forbiddenDate :position :description :delta
+\g
+`,'22023')
   await start(create)
-  const created = {id:'00000000-0000-4000-8000-000000000001', description:'No unauthorized save',
+  const created = {id:'00000000-0000-4000-8000-000000000001', description:conflictDescription,
     date:'2034-01-19',position:'10',delta:'-400'}
   assert.equal(await write({[header]:other},'POST','/scheduled',created),403)
   assert.equal(await write({[header]:''},'POST','/scheduled',created),403)
@@ -192,14 +258,32 @@ try {
   assert.equal(await write({},'POST','/scheduled',{...created,account:'other-checking'}),400)
   assert.equal(await write({},'POST','/statement-rehearsal/commit',created),404)
   const counts = () => psql(`SELECT
-    (SELECT count(*) FROM scheduled_entries WHERE description='Candidate retry bill'),
+    (SELECT count(*) FROM scheduled_entries WHERE description='${retryDescription}'),
     (SELECT count(*) FROM scheduled_create_receipts WHERE account='fictional-checking'
-      AND original->>'description'='Candidate retry bill'),
+      AND original->>'description'='${retryDescription}'),
     (SELECT count(*) FROM scheduled_entries WHERE id='${created.id}');`).trim()
   assert.equal(counts(),'0|0|0')
   const retryPage = await open()
+  const driftLogsBefore = dbLogs()
+  psql(`ALTER ROLE ${user} IN DATABASE easywind_synthetic SET log_statement = 'all';`)
+  assert.equal(await write({},'POST','/scheduled',created),503)
+  setupLogProfile()
+  assert.ok(!dbLogs().slice(driftLogsBefore.length).includes('fictional-checking'),
+    'Candidate account appeared under logging drift.')
+  assert.equal(counts(),'0|0|0')
+  const createLogsBefore = dbLogs()
+  const refused = await retryPage.evaluate(async body => {
+    const response = await fetch('/scheduled',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    return {status:response.status,...await response.json()}
+  }, {...created,id:refusalId,description:refusalCreate,delta:refusalAmount})
+  assert.deepEqual(refused,{status:503,error:'Database operation could not be confirmed.'})
+  candidateDbEvidence += dbLogs().slice(createLogsBefore.length)
+  assert.equal(psql(`SELECT
+    (SELECT count(*) FROM scheduled_entries WHERE id='${refusalId}'),
+    (SELECT count(*) FROM scheduled_create_receipts WHERE id='${refusalId}');`).trim(),'0|0')
   await retryPage.locator('[name=date]').fill('2034-01-19')
-  await retryPage.locator('[name=description]').fill('Candidate retry bill')
+  await retryPage.locator('[name=description]').fill(retryDescription)
   await retryPage.locator('[name=amount]').fill('-4.00')
   dropNext = true
   await retryPage.getByRole('button',{name:'Save new entry'}).click()
@@ -214,12 +298,12 @@ try {
   await retryPage.reload()
   await retryPage.getByRole('button',{name:'Retry same save'}).click()
   await retryPage.getByText('Saved to the database.',{exact:true}).waitFor()
-  assert.equal(await retryPage.getByText('Candidate retry bill',{exact:true}).count(),1)
+  assert.equal(await retryPage.getByText(retryDescription,{exact:true}).count(),1)
   assert.equal(await retryPage.locator('[name=amount]').isEnabled(),true)
   assert.equal(await write({},'POST','/scheduled',{...created,id:retryId}),409)
   assert.equal(counts(),'1|1|0')
   const fresh = await open()
-  await fresh.getByText('Candidate retry bill',{exact:true}).waitFor()
+  await fresh.getByText(retryDescription,{exact:true}).waitFor()
   assert.equal(await fresh.locator('#statement-rehearsal').count(),0)
   const nextKeys = generateKeyPairSync('rsa',{modulusLength:2048})
   const next = material('next',nextKeys,now-50)
@@ -232,7 +316,7 @@ try {
   assert.equal(await get(owner),200)
   proxyAssertion = rotated
   const rotationPage = await open()
-  await rotationPage.getByText('Candidate retry bill',{exact:true}).waitFor()
+  await rotationPage.getByText(retryDescription,{exact:true}).waitFor()
   await rotationPage.close()
   for (const claims of [{iss:'https://different.example'},{aud:['different']},{sub:'different'}]) {
     assert.equal(await get(token('owner','next',nextKeys,claims)),403)
@@ -292,10 +376,16 @@ try {
   assert.equal(current(),'-345')
   proxyAssertion = emailOwner
   const emailPage = await open()
-  await emailPage.getByText('Candidate retry bill',{exact:true}).waitFor()
+  await emailPage.getByText(retryDescription,{exact:true}).waitFor()
   assert.ok(!emailPage.url().includes(ownerEmail))
   assert.ok(!(await emailPage.locator('body').innerText()).includes(ownerEmail))
   await emailPage.close()
+  assert.ok((candidateDbEvidence.match(/ERROR:.*candidate_ci_refusal/g) ?? []).length >= 2,
+    'Expected generic PostgreSQL refusal diagnostics for both writes.')
+  assert.ok(!candidateDbEvidence.includes('fictional-checking'), 'Candidate account appeared in refusal logs.')
+  assert.ok(output.includes('Candidate scheduled write could not be confirmed.'),
+    'Expected generic application write refusal.')
+  console.log('Candidate PostgreSQL and app diagnostics verified without scheduled-write or identity canaries.')
   console.log('Candidate explicit signed-email owner allowed; invalid identities refused by HTTP with prior state unchanged.')
   console.log('Candidate generated-key overlap, retirement, timed eligibility, invalid/stale/missing refresh, recovery and route protection verified.')
   console.log('Candidate HTTPS Chromium edit, restricted create, lost response, field lock, fresh-process replay, conflict, and direct-write denials verified.')
@@ -304,5 +394,7 @@ try {
   if (app && app.exitCode === null && app.signalCode === null) app.kill()
   proxy?.close()
   rmSync(dir,{recursive:true,force:true})
-  assert.ok([...privateCanaries,'LOG-CANARY'].every(value=>!output.includes(value)), 'Test secret appeared in app output')
+  const databaseOutput = dbLogs()
+  assert.ok([...privateCanaries,'LOG-CANARY'].every(value=>!output.includes(value)
+    && !databaseOutput.includes(value)), 'Candidate canary appeared in captured logs.')
 }
