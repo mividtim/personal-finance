@@ -79,6 +79,12 @@ export function applyFictionalReturnToCopy(copy, delta) {
     next.set(step.before.id, step.after);
   }
   const result = [...rowsOf([...next.values()], close).values()].sort(byDate);
-  fictionalReturnDelta({ close, rows: [...input.values()] }, { close, rows: result, confirmed: true });
+  const canonical = fictionalReturnDelta({ close, rows: [...input.values()] },
+    { close, rows: result, confirmed: true });
+  if (delta.report !== canonical.report || canonical.changes.some((expected, i) => {
+    const supplied = delta.changes[i];
+    return expected.action !== supplied.action || !same(expected.before, supplied.before) ||
+      !same(expected.after, supplied.after);
+  })) refuse();
   return { kind: copy.kind, close, rows: result };
 }
