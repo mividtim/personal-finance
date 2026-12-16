@@ -76,13 +76,16 @@ async function candidateWrite(edit, data) {
     : 'SELECT public.candidate_scheduled_create($1, $2, $3, $4, $5)'
   const bind = edit ? ':account :id :date :position :description :delta'
     : ':id :date :position :description :delta'
+  return candidateSql(statement, bind, data)
+}
+async function candidateSql(statement, bind, data = {}) {
   const result = await sql(candidateLogSafe + String.raw` \gset
 \if :candidate_log_safe
 ` + statement + ' ' + String.raw`\bind ` + bind + String.raw`
 \g
 \endif
 `, data)
-  if (!result.trim()) throw new Error('Candidate write did not execute.')
+  if (!result.trim()) throw new Error('Candidate operation did not execute.')
   return result
 }
 async function sql(query, params = {}, privateRehearsal = false) {
@@ -103,7 +106,12 @@ const entryQuery = `SELECT coalesce(json_agg(json_build_object(
   'description', description, 'delta', delta::text)
   ORDER BY effective, position, id COLLATE "C"), '[]'::json)
   FROM read_scheduled_entries(:'account')`
-const read = () => sql(entryQuery + (candidate ? " WHERE effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31'" : '') + ';')
+// The edit precheck shares the guarded bound path: it must not put even the
+// account literal in statement logs if a role setting drifts after startup.
+const read = () => candidate ?
+  candidateSql(entryQuery.replace(":'account'", '$1') +
+    " WHERE effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31'", ':account') :
+  sql(entryQuery + ';')
 const readRegister = statement => sql(`SELECT json_build_object(
   'entries', (${entryQuery} WHERE effective <= DATE '2034-12-31' ${candidate ? "AND effective >= DATE '2034-01-01'" : ''}),
   'checks', (SELECT coalesce(json_agg(json_build_object(
