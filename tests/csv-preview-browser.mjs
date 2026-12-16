@@ -394,11 +394,38 @@ try {
   await run.click()
   await expectStatus('Projected balances exceed the exact cents range.')
   await noForecast()
-  await select(header + '\n9999-12-30,Demo Checking,Zero,0.00')
+  await select(header + '\n9999-12-17,Demo Checking,Zero,0.00')
+  await expectStatus('1 valid, 0 invalid.')
+  await checkpoints('1.07', '1.07')
+  await plan.selectOption('alternate')
+  await run.click()
+  await isolated.waitFor()
+  const cutoffRows = await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent)))
+  assert.deepEqual(cutoffRows.map(row => row[0]), [
+    '9999-12-17', '9999-12-18', '9999-12-20', '9999-12-24', '9999-12-31'
+  ])
+  const cutoffWindow = 'Includes 9999-12-18 through 9999-12-31 (both dates included). Earlier and later plan dates are ignored.'
+  await expectStatus(cutoffWindow)
+  await expectStatus('Forecast low · -$486.98')
+  await expectStatus('Forecast ending · $313.12')
+  const cutoffIgnored = await page.locator('#csv-forecast-ignored-entries li').allTextContents()
+  assert.deepEqual(cutoffIgnored, [
+    '9999-12-17 · Generated bill before the anchor · -$25.01',
+    '+010000-01-01 · Generated bill after the horizon · -$43.21'
+  ])
+  console.log('PER-56 calendar cutoff', JSON.stringify({ cutoffWindow, cutoffRows, cutoffIgnored }))
+
+  await select(header + '\n9999-12-18,Demo Checking,Zero,0.00')
   await expectStatus('1 valid, 0 invalid.')
   await checkpoints('0.00', '0.00')
   await expectStatus('Forecast horizon exceeds the supported calendar range.')
   assert.equal(await run.isVisible(), false)
+  await noForecast()
+  assert.equal(await plan.isDisabled(), true)
+  console.log('PER-56 calendar cutoff negative control', JSON.stringify({
+    close: '9999-12-18', refusal: await page.locator('#csv-forecast-status').innerText()
+  }))
   await loadMatch()
   assert.equal(await forecastLow.innerText(), forecastBefore)
   assert.equal(await forecastRows(), rowsBefore)

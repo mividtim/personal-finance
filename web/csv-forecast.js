@@ -1,3 +1,5 @@
+const csvForecastDays = 14
+
 const csvForecastPlans = new Map([
   ['original', {
     label: 'Bundled fictional plan: Original rent and paycheck',
@@ -39,7 +41,7 @@ function csvForecastOpening(rows, account, reconciliation) {
     return { error: 'Forecast opening exceeds the exact cents range.' }
   }
   const day = rows.reduce((latest, row) => row[1] > latest ? row[1] : latest, '')
-  const through = csvDateFrom(day, 14)
+  const through = csvDateFrom(day, csvForecastDays)
   if (through.length !== 10) {
     return { error: 'Forecast horizon exceeds the supported calendar range.' }
   }
@@ -50,13 +52,12 @@ function csvForecast({ day, cents, anchor, through }, choice) {
   const plan = csvForecastPlans.get(choice)
   if (!plan) return { error: 'Choose a bundled fictional plan.' }
 
-  const entries = plan.entries.map(([offset, memo, amount]) =>
-    ({ date: csvDateFrom(anchor, offset), memo, amount }))
-  if (entries.some(entry => entry.date.length !== 10)) {
-    return { error: 'A bundled plan date exceeds the supported calendar range.' }
+  const included = []
+  const ignored = []
+  for (const [offset, memo, amount] of plan.entries) {
+    const destination = offset >= 0 && offset < csvForecastDays ? included : ignored
+    destination.push({ date: csvDateFrom(anchor, offset), memo, amount })
   }
-  const included = entries.filter(entry => entry.date >= anchor && entry.date <= through)
-  const ignored = entries.filter(entry => entry.date < anchor || entry.date > through)
   try {
     const projection = project(cents, included, through, 0)
     return {
