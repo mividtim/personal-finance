@@ -1,0 +1,12 @@
+INSERT INTO accounts VALUES ('fictional-checking','USD'), ('other','USD');
+SELECT submit_scheduled_create('fictional-checking','payment','2034-07-01',4,'Fixture payment canary',-9007199254740993);
+SELECT create_scheduled_entry('fictional-checking','sibling','2034-07-01',4,'Sibling',-10);
+SELECT create_scheduled_entry('other','payment','2034-07-01',4,'Other',-20);
+SELECT create_scheduled_entry('fictional-checking','tracked','2034-07-02',1,'Tracked',-30);
+SELECT create_scheduled_entry('fictional-checking','matched','2034-07-03',1,'Matched',-40);
+SELECT record_check_intent('fictional-checking','tracked','2034-07-04');
+SELECT record_check_intent('fictional-checking','matched','2034-07-05');
+INSERT INTO workbook_entries VALUES ('fixture','checking',2,'fictional-checking','2034-07-04','Posted',-40);
+SELECT record_check_observation('fictional-checking','fixture','checking',2);
+SELECT confirm_check_match('fictional-checking','fixture','checking',2,'matched');
+INSERT INTO checkpoints VALUES ('fictional-checking','2034-06-30',100000,false);
