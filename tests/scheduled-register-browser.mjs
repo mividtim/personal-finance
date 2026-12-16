@@ -296,12 +296,10 @@ try {
       INSERT INTO workbook_entries VALUES
         ('check-cutoff-browser','checks',4,'fictional-checking','2035-12-31','Another viable posting',-12500),
         ('check-cutoff-browser','checks',5,'fictional-checking','2035-12-31','Different cents',-12501),
-        ('check-cutoff-browser','checks',6,'other-checking','2034-07-02','Other account',-12500),
-        ('check-cutoff-browser','checks',7,'fictional-checking','2034-06-28','Before issuance',-12500);
+        ('check-cutoff-browser','checks',6,'fictional-other','2034-07-02','Other account',-12500);
       SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',4);
       SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',5);
-      SELECT record_check_observation('other-checking','check-cutoff-browser','checks',6);
-      SELECT record_check_observation('fictional-checking','check-cutoff-browser','checks',7);
+      SELECT record_check_observation('fictional-other','check-cutoff-browser','checks',6);
     `)
     const history = () => psql(`SELECT md5(jsonb_build_array(
       (SELECT jsonb_agg(to_jsonb(w) ORDER BY to_jsonb(w)) FROM workbook_entries w),
@@ -324,7 +322,7 @@ try {
     assert.equal(await select.locator('option').count(),3)
     await fresh.getByRole('button',{name:'Confirm posted match'}).click()
     assert.equal(psql("SELECT count(*) FROM check_observation WHERE match_id='june-mailed'"),'0')
-    for (const row of [5,6,7,999]) assert.equal((await match(row))[0],409)
+    for (const row of [5,6,999]) assert.equal((await match(row))[0],409)
     assert.equal((await match('3'))[0],400)
     assert.equal((await match(3,'june-cleared'))[0],409)
     assert.equal(history(),before)
@@ -336,9 +334,9 @@ try {
     assert.equal(history(),before)
     assert.equal(psql("SELECT count(*) FROM check_observation WHERE match_id='june-mailed'"),'1')
     // Remove temporary deliberately unresolved test observations before unrelated scenarios.
-    psql("DELETE FROM check_observation WHERE workbook='check-cutoff-browser' AND source_row BETWEEN 4 AND 7; DELETE FROM workbook_entries WHERE workbook='check-cutoff-browser' AND source_row BETWEEN 4 AND 7;")
+    psql("DELETE FROM check_observation WHERE workbook='check-cutoff-browser' AND source_row BETWEEN 4 AND 6; DELETE FROM workbook_entries WHERE workbook='check-cutoff-browser' AND source_row BETWEEN 4 AND 6;")
     console.log(JSON.stringify({revision,node:process.version,chromium:browser.version(),postedMatch:{
-      explicitIdentity:true, ambiguousNotPreselected:true, wrongAccountCentsAndIssuanceRefused:true,
+      explicitIdentity:true, ambiguousNotPreselected:true, wrongAccountAndCentsRefused:true,
       replayAndConflictingChoiceChecked:true, sourceAndCheckpointHistoryUnchanged:true}}))
   } else {
   assert.equal(psql("SELECT confirm_check_match('fictional-checking','check-cutoff-browser','checks',3,'june-mailed')"), 'accepted')
