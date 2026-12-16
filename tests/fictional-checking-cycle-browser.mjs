@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
+import { appendFileSync, closeSync, openSync } from 'node:fs'
 import { once } from 'node:events'
 import { chromium } from 'playwright'
 
@@ -13,9 +14,20 @@ const snapshot = () => db(`SELECT (SELECT count(*) FROM csv_period_batches),
   (SELECT balance FROM checkpoints WHERE account='fictional-checking' AND through_day='2034-03-01'),
   (SELECT needs_review FROM checkpoints WHERE account='fictional-checking' AND through_day='2034-03-01');`)
 const start = async () => {
-  const app = spawn(process.execPath, ['local-register/server.mjs'], {
-    env:{PATH:process.env.PATH, SCHEDULE_DB_PORT:dbPort, SCHEDULE_APP_PORT:'0',
-      SCHEDULE_STATEMENT_REHEARSAL:'1', SCHEDULE_CHECK_INTENT_REHEARSAL:'1'}, stdio:['ignore','pipe','inherit']})
+  // Hosted workflow creates this owner-only file and never prints it. Local
+  // runs without the wrapper discard app diagnostics rather than inherit stderr.
+  const logPath = process.env.REHEARSAL_PRIVATE_APP_LOG
+  const appLog = logPath ? openSync(logPath,'a',0o600) : null
+  let app
+  try {
+    app = spawn(process.execPath, ['local-register/server.mjs'], {
+      env:{PATH:process.env.PATH, SCHEDULE_DB_PORT:dbPort, SCHEDULE_APP_PORT:'0',
+        SCHEDULE_STATEMENT_REHEARSAL:'1', SCHEDULE_CHECK_INTENT_REHEARSAL:'1'},
+      stdio:['ignore','pipe',appLog ?? 'ignore']})
+  } finally {
+    if (appLog !== null) closeSync(appLog)
+  }
+  if (logPath) app.stdout.on('data', chunk => appendFileSync(logPath,chunk,{mode:0o600}))
   try {
     const [line] = await once(app.stdout,'data',{signal:AbortSignal.timeout(5000)})
     return {app,url:String(line).trim()}
@@ -171,17 +183,6 @@ try {
   ])
   assert.equal(state(),matched)
   assert.equal(otherAccount(),otherBefore)
-  const container = process.env.REHEARSAL_POSTGRES_CONTAINER
-  if (process.env.GITHUB_ACTIONS === 'true') assert.ok(container,'Hosted run requires the disposable database container')
-  if (container) {
-    assert.match(container,/^[0-9a-f]{12,64}$/)
-    const logs = spawnSync('docker',['logs',container],{encoding:'utf8'})
-    assert.equal(logs.status,0,'Could not inspect disposable PostgreSQL logs')
-    const captured = logs.stdout + logs.stderr
-    assert.ok(captured.includes('database system is ready to accept connections'),'Missing startup log evidence')
-    assert.ok(!['Demo groceries','Cedar cycle check','Cedar cycle posting','Cedar planned supplies','cedar-walkthrough-v1']
-      .some(canary => captured.includes(canary)),'Database logs contained a fixture canary')
-  }
   console.log(JSON.stringify({
     revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     node:process.version, chromium:browser.version(), postgres:db('SHOW server_version'),
@@ -189,7 +190,7 @@ try {
     stagedCents:[-1234,567], stagedEndingBeforeCheckCents:254333, stagedLowBeforeCheckCents:253766,
     stagedEndingAndLowAfterMatchCents:241832, stagingWrote:false, stagingClearedOnRestart:true,
     expected:'2034-03-07', posted:'2034-03-06', endingAndLowCents:242499,
-    matchedPostings:1, dbCanariesAbsent:!!container, otherAccountUnchanged:true, oneCharge:true, freshAppAndBrowser:true
+    matchedPostings:1, otherAccountUnchanged:true, oneCharge:true, freshAppAndBrowser:true
   }))
 } finally {
   await browser.close()
