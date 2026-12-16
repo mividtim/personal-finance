@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chromium } from 'playwright'
 
@@ -91,6 +91,20 @@ try {
   await wait(fresh,'#opening-status',verified)
   await wait(fresh,'#forecast',original)
   assert.equal(snapshot(),'1|3|1|255000|f')
+  const container = process.env.REHEARSAL_POSTGRES_CONTAINER
+  if (process.env.GITHUB_ACTIONS === 'true') assert.ok(container, 'Hosted database log check requires its service container')
+  if (container) {
+    assert.match(container, /^[0-9a-f]{12,64}$/)
+    // PostgreSQL container logs arrive on either stream. Never print them on failure.
+    const capture = spawnSync('docker', ['logs',container], {encoding:'utf8'})
+    assert.equal(capture.status,0,'Could not inspect disposable PostgreSQL logs')
+    const logs = capture.stdout + capture.stderr
+    assert.ok(logs.includes('database system is ready to accept connections'), 'Database log capture lacked startup evidence')
+    const noFixtureContents = !['Demo reimbursement','Demo groceries','Demo transit pass',
+      'cedar-walkthrough-v1','237501','255001'].some(marker => logs.includes(marker))
+    assert.ok(noFixtureContents, 'Disposable PostgreSQL logs contained a transaction or balance canary')
+    console.log('PASS: database logs captured; no transaction or balance canaries after confirmed refusal and conflict.')
+  }
   console.log(JSON.stringify({
     revision:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     chromium:browser.version(), postgres:db('SHOW server_version'), previewWrote:false,

@@ -20,12 +20,20 @@ const assets = new Map([
 
 // Fixed local, synthetic database. psql quotes all values as SQL literals;
 // -f - enables variable interpolation, unlike a SQL command passed via -c.
-async function sql(query, params = {}) {
+// Only the opt-in, disposable import connection uses these session settings.
+const rehearsalLogOptions = [
+  'log_statement=none', 'log_duration=off', 'log_min_duration_statement=-1',
+  'log_min_duration_sample=-1', 'log_transaction_sample_rate=0',
+  'log_min_error_statement=panic', 'log_min_messages=panic',
+  'log_parameter_max_length=0', 'log_parameter_max_length_on_error=0'
+].map(option => '-c ' + option).join(' ')
+async function sql(query, params = {}, privateRehearsal = false) {
   const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1',
     '-p', dbPort, '-U', 'postgres', '-d', 'easywind_synthetic', '-f', '-']
   for (const [key, value] of Object.entries({account, ...params})) args.push('-v', key + '=' + value)
   const result = exec('psql', args, {
-    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: 'disposable-ci-only'}
+    timeout: 5000, env: {PATH: process.env.PATH, PGPASSWORD: 'disposable-ci-only',
+      ...(privateRehearsal ? {PGOPTIONS:rehearsalLogOptions} : {})}
   })
   result.child.stdin.on('error', () => {})
   result.child.stdin.end(query)

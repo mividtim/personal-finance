@@ -36,4 +36,6 @@ jobs:
           psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
             -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql -f local-register/fixtures.sql
       - name: Rehearse the statement in Chromium across app restarts
+        env:
+          REHEARSAL_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node tests/statement-rehearsal-browser.mjs

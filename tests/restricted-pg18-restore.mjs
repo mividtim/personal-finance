@@ -94,7 +94,7 @@ try {
   requireTrue(eligibleTarget(target,targetDb,system,pristine));
   stage = 'seed source and provision target login independently';
   for (const file of ['db/001.sql','db/002-scheduled-entries.sql','db/003-scheduled-create-receipts.sql',
-    'db/004-statement-close.sql','db/005-check-cutoff.sql','local-register/fixtures.sql']) sql(source,sourceDb,readFileSync(file,'utf8'));
+    'db/004-statement-close.sql','db/005-check-cutoff.sql','db/006-csv-period.sql','local-register/fixtures.sql']) sql(source,sourceDb,readFileSync(file,'utf8'));
   sql(source,sourceDb,"SELECT create_scheduled_entry('fictional-checking','restored','2034-01-16',1,'Restored fixture',-100)");
   sql(source,sourceDb,`
     INSERT INTO checkpoints (account, through_day, balance)
@@ -149,6 +149,7 @@ try {
     roleSql('DO $$ BEGIN EXECUTE $probe$' + command +
       "$probe$; RAISE EXCEPTION 'Unexpected permission'; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$");
   }
+  assert.equal(roleSql("SELECT has_function_privilege('public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)','EXECUTE') OR has_table_privilege('public.csv_period_batches','INSERT')"),'f');
   assert.equal(roleSql("SELECT count(*) FROM read_scheduled_entries('fictional-other')"),'0');
   assert.equal(roleSql("SELECT count(*) FROM read_statement_closes('fictional-other')"),'0');
   assert.equal(roleSql("WITH writes AS (UPDATE scheduled_entries SET delta=1 WHERE account='fictional-other' RETURNING 1) SELECT count(*) FROM writes"),'0');
@@ -161,7 +162,7 @@ try {
   console.log('PASS: restricted non-owner role cannot change schema/roles, create/delete schedules or touch other-account rows.');
   stage = 'Chromium reads restored checkpoint and saves permitted edit';
   app = spawn(process.execPath,['local-register/server.mjs'],{
-    env:{PATH:process.env.PATH,SCHEDULE_DB_PORT:'55468',SCHEDULE_APP_PORT:'0'},
+    env:{PATH:process.env.PATH,SCHEDULE_DB_PORT:'55468',SCHEDULE_APP_PORT:'0',SCHEDULE_STATEMENT_REHEARSAL:'1'},
     stdio:['ignore','pipe','inherit']});
   const [line] = await once(app.stdout,'data',{signal:AbortSignal.timeout(5000)});
   const url = String(line).trim();
@@ -169,11 +170,18 @@ try {
   browser = await chromium.launch();
   const page = await browser.newPage();
   assert.equal((await page.goto(url)).status(),200);
+  const importCounts = "(SELECT count(*) FROM csv_period_batches), (SELECT count(*) FROM workbook_entries), (SELECT count(*) FROM checkpoints)";
+  const beforeDeniedImport = sql(target,targetDb,'SELECT ' + importCounts);
+  assert.equal((await page.request.get(url + '/statement-rehearsal')).status(),404);
   assert.equal(await page.locator('#statement-rehearsal').isVisible(),false);
-  assert.equal(await page.evaluate(async () => (await fetch('/statement-rehearsal/commit',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({opening:'2375.00',closing:'2550.00'})
-  })).status),404);
+  for (const operation of ['preview','commit']) {
+    assert.equal(await page.evaluate(async operation => (await fetch('/statement-rehearsal/' + operation,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({opening:'2375.00',closing:'2550.00'})
+    })).status,operation),404);
+  }
+  assert.equal(sql(target,targetDb,'SELECT ' + importCounts),beforeDeniedImport);
+  console.log('PASS: fixture flag explicitly on; restricted preview and commit denied without database changes.');
   const choice = page.getByLabel('Forecast opening');
   await choice.locator('option[value="2034-01-15"]').waitFor({state:'attached'});
   assert.equal(await choice.locator('option[value="2034-01-16"]').count(),0);

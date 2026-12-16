@@ -72,3 +72,8 @@ the independently supplied statement balances, then commit explicitly and
 open the saved statement forecast. You can retry the same batch without
 duplicating postings. This panel is off by default and not offered in the
 restricted PG18 rehearsal. There is no file picker or import of user data.
+
+The disposable full-role import session suppresses SQL and error-value logging
+for the commit connection only. This setting never applies to the regular
+register or the restricted restore. Hosted tests inspect database logs without
+printing them and fail if a fixture transaction or balance canary appears.

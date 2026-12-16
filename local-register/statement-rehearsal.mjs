@@ -39,7 +39,8 @@ export async function rehearsal(req, send, sql, body, origin, account) {
   if (!enabled) return send(404, {error:'Not found.'})
   // Opt-in is for the original disposable full-role app only. Restricted
   // restores must not gain a grant or switch to a stronger role.
-  const available = await sql(`SELECT current_user = 'postgres' AND
+  const available = await sql(`SELECT current_user = 'postgres' AND session_user = current_user
+    AND (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AND
     coalesce(has_function_privilege(to_regprocedure(
       'public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)'), 'EXECUTE'), false)
     AND coalesce(has_table_privilege(to_regclass('public.csv_period_batches'), 'INSERT'), false);`)
@@ -66,7 +67,7 @@ export async function rehearsal(req, send, sql, body, origin, account) {
     :'opening', :'closing', :'rows');`, {
     batch, start:fixture.start, end:fixture.end, opening:String(opening), closing:String(closing),
     rows:JSON.stringify(rows.map(([record, day, , description, delta]) => [record, day, account, description, delta]))
-  })).trim()
+  }, true)).trim()
   if (result !== 'accepted' && result !== 'replayed') throw new Error('Unexpected rehearsal receipt')
   return send(200, {result, end:fixture.end})
 }
