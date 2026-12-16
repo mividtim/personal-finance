@@ -63,6 +63,21 @@ Transfers are same-currency pairs. Checkpoints represent end-of-day balances.
 An invalidated checkpoint retains its value for review. Never use a flagged
 checkpoint as the starting point for a projection.
 
+### Scheduled checking entries (synthetic PostgreSQL domain)
+
+On a disposable PostgreSQL database, apply `db/001.sql` and then
+`db/002-scheduled-entries.sql`. For an existing fictional account, call
+`create_scheduled_entry(account, id, date, position, description, delta)`
+and `read_scheduled_entries(account)`. Pass a signed integer in the
+account's minor units. Entries sort by date, position, then stable ID.
+Call `edit_scheduled_entry` with the same account and ID to change the
+entry. It rejects missing IDs and never inserts or moves an entry between
+accounts. Duplicate creates and invalid edits leave prior state intact.
+
+The existing PostgreSQL CI job verifies new connections can read committed
+creates and edits. This is an internal persistence operation, not an
+authorization boundary or a connection to the static browser demo.
+
 See SPEC.md, ARCHITECTURE.md and ROADMAP.md.
 
 ## License
