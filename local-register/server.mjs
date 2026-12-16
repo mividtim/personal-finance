@@ -1,3 +1,5 @@
+import { createPublicKey } from 'node:crypto'
+import { verifyAccessOwner } from '../src/auth/access-owner.mjs'
 import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -9,6 +11,27 @@ const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
 const port = Number(process.env.SCHEDULE_APP_PORT || '4173')
 if (!/^\d{1,5}$/.test(dbPort) || Number(dbPort) < 1 || Number(dbPort) > 65535 ||
     !Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid local port')
+// Offline, generated-fixture trust only; never source configuration from HTTP.
+function ownerConfig(env) {
+  const mode = env.SCHEDULE_GATEWAY_OWNER
+  const raw = env.SCHEDULE_GATEWAY_CONFIG
+  if (mode === undefined && raw === undefined) return null
+  try {
+    if (mode !== '1' || !raw || raw.length > 32768) throw new Error()
+    const {issuer, audience, ownerSubject, kid, pem} = JSON.parse(raw)
+    const validText = value => typeof value === 'string' && value.length > 0 && !/\s/.test(value)
+    if (![issuer, audience, ownerSubject, kid].every(validText) ||
+        new URL(issuer).origin !== issuer || !issuer.startsWith('https://') ||
+        typeof pem !== 'string' ||
+        !/^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+\n-----END PUBLIC KEY-----\n?$/.test(pem)) throw new Error()
+    const key = createPublicKey(pem)
+    if (key.asymmetricKeyType !== 'rsa' || !(key.asymmetricKeyDetails?.modulusLength >= 2048)) throw new Error()
+    return {issuer, audience, ownerSubject, publicKeys:new Map([[kid,key]])}
+  } catch {
+    throw new Error('Invalid synthetic gateway owner configuration.')
+  }
+}
+const owner = ownerConfig(process.env)
 const account = 'fictional-checking'
 const origin = () => 'http://127.0.0.1:' + server.address().port
 const assets = new Map([
@@ -95,6 +118,13 @@ const server = createServer(async (req, res) => {
   }
   try {
     if ('http://' + req.headers.host !== origin()) return send(403, {error:'Use the loopback URL.'})
+    if (owner) {
+      // Node keeps every field separately here; require exactly one assertion.
+      const assertions = req.headersDistinct['cf-access-jwt-assertion']
+      if (assertions?.length !== 1 || !verifyAccessOwner(assertions[0], owner)) {
+        return send(403, {error:'Owner authorization required.'})
+      }
+    }
     const assetPath = req.url.startsWith('/?') ? '/' : req.url
     if (req.method === 'GET' && assets.has(assetPath)) {
       const [file, mime] = assets.get(assetPath)
