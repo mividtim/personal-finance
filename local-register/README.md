@@ -98,8 +98,14 @@ discovery/rotation, or production readiness.
 ### Synthetic deploy-candidate launcher
 
 Use `node local-register/candidate.mjs` only with a freshly populated disposable
-synthetic database. This is an edit-only slice: the one fictional account and
-2034 horizon are fixed; no new-entry creation or statement import is mounted.
+synthetic database. The default is edit-only; both modes fix the fictional account and the 2034
+horizon. Statement import is never mounted. The hosted candidate test enables
+`SCHEDULE_CANDIDATE_CREATE=1` only after installing the fixture-only restricted
+create capability. The dedicated login can execute that one fixed-account
+operation, not insert into the tables or read receipts. A non-login role runs
+the existing atomic create/receipt operation with policies scoped to the
+fictional account. A lost response uses the same locked-draft retry as the
+local register, across reloads of the same tab and HTTPS origin.
 
 Set `SCHEDULE_CANDIDATE_MODE=synthetic`, `SCHEDULE_GATEWAY_OWNER=1` and the
 same synthetic public-key configuration as above. Set each of
