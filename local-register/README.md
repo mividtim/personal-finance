@@ -120,6 +120,37 @@ database owner and restricted account/horizon grants as exercised in CI.
 The app preflights connectivity, non-admin identity and register read before
 listening. Leave fixture DB and statement-import settings unset.
 
+#### Candidate scheduled-write logging prerequisite (synthetic only)
+
+Use PostgreSQL client `psql` 16 or newer for bound parameters. Before
+launch, the DBA must provision and attest these defaults for the dedicated login
+**in the candidate database only** (use `ALTER ROLE … IN DATABASE … SET …`
+as administrator; do not grant the app SET privileges or change shared logging):
+
+| Setting | Required value |
+| --- | --- |
+| log_statement | none |
+| log_duration | off |
+| log_min_duration_statement, log_min_duration_sample | -1 |
+| log_transaction_sample_rate | 0 |
+| log_parameter_max_length, log_parameter_max_length_on_error | 0 |
+| log_error_verbosity | terse |
+| log_min_messages | error |
+
+A mismatch fails startup and prevents each scheduled write on its own
+connection, including create replay and conflicts. Bound SQL keeps values out
+of statement text; disabling parameter capture and using terse diagnostics
+keeps expected write errors visible without tuple detail or SQL context.
+The app deliberately reports a fixed failure message instead of printing child
+process diagnostics. Do not put identity or secrets in loggable DB names.
+The DBA/operator must separately verify no statement/parameter capture in
+audit extensions, proxies, collectors, or tracing, and that installed
+triggers/functions cannot echo values in primary error messages. Any external
+auth proxy must omit assertion headers and request bodies from logs. Run the
+disposable canary rehearsal for the chosen configuration before considering
+anything beyond synthetic use. No actual host settings or real-data use are
+authorized by this change.
+
 Set `SCHEDULE_CANDIDATE_LOCAL_HOST` to the exact loopback Host header
 the test proxy forwards, including its port if forwarded.
 `SCHEDULE_CANDIDATE_WRITE_ORIGIN` is independently required and is the exact
