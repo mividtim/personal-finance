@@ -92,7 +92,10 @@ function clearForecast(message) {
   checkList.replaceChildren()
   scopeNote.hidden = true
   scopeNote.textContent = ''
-  for (const row of table.rows) row.cells[4].textContent = '—'
+  for (const row of [...table.rows]) {
+    if (row.dataset.monthlyOccurrence) row.remove()
+    else row.cells[4].textContent = '—'
+  }
 }
 openingForm.onsubmit = event => {
   event.preventDefault()
@@ -236,6 +239,7 @@ async function refresh(compare = false) {
         row.insertCell().textContent = value
       }
       if (recurrence) {
+        row.dataset.monthlyOccurrence = 'true'
         row.insertCell().textContent = 'Read only'
         return row
       }
