@@ -167,7 +167,7 @@ try {
   const valid = '\n2034-02-28,Demo,Generated,1.00'
   const fourHundred = header + valid.repeat(400)
   for (const [contents, expected] of [
-    ['date,description,account,amount' + valid, 'Record 1: expected the exact header date,account,description,amount.'],
+    ['date,description,account,amount' + valid, 'Record 1: expected the exact register or cashbook header.'],
     [Buffer.alloc(65537, 97), 'File exceeds the 64 KiB limit.'],
     [Buffer.from([255]), 'Could not read this file as UTF-8 text.'],
     [fourHundred + valid, 'File exceeds the 400-data-record limit.']
@@ -428,6 +428,87 @@ try {
   assert.equal(await forecastRows(), rowsBefore)
   console.log('PER-48 switching samples and selecting the original download reset the checkpoint and projection', JSON.stringify({
     mixedRows: await table(), refusal: 'Forecast requires a single-account CSV.', defaultLow: await forecastLow.innerText()
+  }))
+
+  const cashbook = page.getByRole('button', { name: 'Preview cashbook walkthrough sample' })
+  const layout = page.locator('#recognized-layout')
+  const cashbookHeader = 'date,description,account,money out,money in'
+  async function reconcileCedar(sample, label) {
+    await sample.click()
+    await expectStatus('3 valid, 0 invalid.')
+    assert.equal(await layout.innerText(), label)
+    assert.deepEqual(await table(), walkthroughRows)
+    assert.equal(await account.inputValue(), '')
+    assert.equal(await report.isVisible(), false)
+    assert.equal(await run.isVisible(), false)
+    await noForecast()
+    await account.selectOption('Cedar Checking')
+    await opening.fill('2375.00')
+    await expected.fill('2550.00')
+    await expectStatus('Balances match.')
+    const close = await report.locator('dd').allTextContents()
+    assert.deepEqual(close, ['255000', '0'])
+    return close
+  }
+  const registerClose = await reconcileCedar(walkthrough, 'Register layout recognized.')
+  const cashbookClose = await reconcileCedar(cashbook, 'Cashbook layout recognized.')
+  await run.click()
+  await isolated.waitFor()
+  const cashbookProjection = await projected.evaluateAll(rows => rows.map(row =>
+    [...row.cells].map(cell => cell.textContent)))
+  assert.deepEqual(cashbookProjection, walkthroughProjection)
+  console.log('PER-49 equivalent Cedar layouts', JSON.stringify({
+    rows: await table(), registerClose, cashbookClose, projection: cashbookProjection
+  }))
+
+  async function assertRefused() {
+    assert.equal(await page.locator('#checkpoint').evaluate(fieldset => fieldset.disabled), true)
+    assert.equal(await opening.inputValue(), '')
+    assert.equal(await expected.inputValue(), '')
+    assert.equal(await report.isVisible(), false)
+    assert.equal(await run.isVisible(), false)
+    await noForecast()
+    assert.equal(await forecastLow.innerText(), forecastBefore)
+    assert.equal(await forecastRows(), rowsBefore)
+  }
+  await select([
+    cashbookHeader,
+    '02/28/2034,Zero,Cedar Checking,0,',
+    '02/28/2034,Zero,Cedar Checking,,0.00',
+    '02/28/2034,Both,Cedar Checking,0,1',
+    '02/28/2034,Neither,Cedar Checking,,',
+    '02/28/2034,Overflow,Cedar Checking,,90071992547409.92',
+    '02/30/2034,Bad date,Cedar Checking,1,'
+  ].join('\n'))
+  await expectStatus('2 valid, 4 invalid.')
+  assert.equal(await layout.innerText(), 'Cashbook layout recognized.')
+  assert.deepEqual(await table(), [2, 3].map(record =>
+    [String(record), '2034-02-28', 'Cedar Checking', 'Zero', '0']))
+  assert.deepEqual(await errors(), [
+    'Record 4: Fill exactly one of money out or money in.',
+    'Record 5: Fill exactly one of money out or money in.',
+    'Record 6: Amount is outside the supported cents range.',
+    'Record 7: Use a valid calendar date in MM/DD/YYYY format.'
+  ])
+  const duplicate = await page.locator('#duplicate-records li').allTextContents()
+  assert.deepEqual(duplicate, ['Records 2, 3'])
+  await assertRefused()
+  console.log('PER-49 invalid cashbook and duplicate advisory', JSON.stringify({
+    rows: await table(), errors: await errors(), duplicate,
+    checkpointDisabled: await page.locator('#checkpoint').evaluate(fieldset => fieldset.disabled),
+    isolatedVisible: await isolated.isVisible(), defaultLow: await forecastLow.innerText()
+  }))
+
+  await select(cashbookHeader.replace('money out,money in', 'money in,money out') +
+    '\n02/28/2034,Unrecognized,Cedar Checking,1,')
+  const headerError = 'Record 1: expected the exact register or cashbook header.'
+  await expectStatus(headerError)
+  assert.equal(await layout.isVisible(), false)
+  assert.equal(await advisory.isVisible(), false)
+  assert.deepEqual(await table(), [])
+  await assertRefused()
+  console.log('PER-49 unrecognized header', JSON.stringify({
+    status: await status.innerText(), rows: await table(), defaultLow: await forecastLow.innerText()
   }))
 
   assert.equal(page.url(), url)
