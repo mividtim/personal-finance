@@ -6,6 +6,7 @@ const statusLine = document.querySelector('#status')
 const table = document.querySelector('#entries')
 const cancellationRehearsal = table.hasAttribute('data-cancellation-rehearsal')
 const checkIntentRehearsal = table.hasAttribute('data-check-intent-rehearsal')
+const monthlySkipRehearsal = table.hasAttribute('data-monthly-skip-rehearsal')
 const summary = document.querySelector('#forecast')
 const openingForm = document.querySelector('#opening-form')
 const openingChoice = document.querySelector('#opening-choice')
@@ -206,8 +207,8 @@ async function refresh(compare = false) {
       const check = tracked.get(entry.id)
       const sourceId = [check ? 'tracked-check' : 'manual-scheduled', entry.id]
       return {...entry, sourceId, ...(check?.date ? {date:check.date, delta:check.delta} : {})}
-    }).concat((monthly ?? []).map(({id, date, delta}) => ({
-      sourceId:id, date, delta, description:'Monthly debit: ' + id[2],
+    }).concat((monthly ?? []).map(({id, date, delta, skipped}) => ({
+      sourceId:id, date, delta, skipped, description:'Monthly debit: ' + id[2],
     }))).sort((a, b) => {
       if (a.date !== b.date) return a.date < b.date ? -1 : 1
       const checkOrder = Number(!!tracked.get(b.id)?.date) - Number(!!tracked.get(a.id)?.date)
@@ -223,7 +224,7 @@ async function refresh(compare = false) {
     })
     const effects = display.filter(entry => {
       const check = tracked.get(entry.id)
-      return !entry.cancelled && valid && !review && monthly !== null && (check ? check.delta !== null : !selected || entry.date > selected)
+      return !entry.cancelled && !entry.skipped && valid && !review && monthly !== null && (check ? check.delta !== null : !selected || entry.date > selected)
     })
     const {balance, minimum, running} = projectEffects(opening, effects)
     const rows = display.map(entry => {
@@ -234,13 +235,22 @@ async function refresh(compare = false) {
       const recurrence = sourceRank(entry) === 1
       for (const value of [entry.date, recurrence || check?.date ? '—' : entry.position,
         check ? entry.description + ' (' + checkLabels[check.state] + ')' :
-          entry.description + (entry.cancelled ? ' (Cancelled)' : ''),
+          entry.description + (entry.cancelled ? ' (Cancelled)' : entry.skipped ? ' (Skipped)' : ''),
         formatExactUsdCents(entry.delta), included ? formatExactUsdCents(running.get(entry)) : '—']) {
         row.insertCell().textContent = value
       }
       if (recurrence) {
         row.dataset.monthlyOccurrence = 'true'
-        row.insertCell().textContent = 'Read only'
+        const action = row.insertCell()
+        if (monthlySkipRehearsal && typeof entry.skipped === 'boolean') {
+          row.dataset.monthlySkipped = String(entry.skipped)
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.textContent = entry.skipped ? 'Restore month' : 'Skip month'
+          button.setAttribute('aria-label', button.textContent + ': ' + entry.description + ' on ' + entry.date)
+          button.onclick = () => changeMonthlyOccurrence(entry)
+          action.append(button)
+        } else action.textContent = 'Read only'
         return row
       }
       const edit = document.createElement('button')
@@ -344,6 +354,39 @@ async function refresh(compare = false) {
     await refreshSavedCloses()
     lockOpening(false)
     if (worksheetButton) worksheetButton.disabled = !(worksheetApplicable && rangeApplied)
+  }
+}
+
+async function changeMonthlyOccurrence(entry) {
+  if (save.disabled || pending || editing || changingRehearsal || !rangeApplied || !hasRange()) return
+  changingRehearsal = true
+  save.disabled = true
+  lockOpening(true)
+  if (worksheetButton) worksheetButton.disabled = true
+  const id = entry.sourceId
+  const skipped = !entry.skipped
+  statusLine.textContent = 'Checking monthly bill status…'
+  clearForecast('Checking monthly bill status…')
+  let confirmed = false
+  try {
+    const response = await fetch('/scheduled/monthly/occurrence', {method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id, expected:entry.skipped, skipped, statement:selected, end:params.get('end')})})
+    const result = await response.json()
+    confirmed = response.ok && result.skipped === skipped &&
+      JSON.stringify(result.id) === JSON.stringify(id)
+  } catch {}
+  try {
+    await refresh()
+    const updated = [...table.rows].find(row => row.dataset.sourceId === JSON.stringify(id))
+    statusLine.textContent = confirmed && updated?.dataset.monthlySkipped === String(skipped)
+      ? (skipped ? 'Bill month skipped.' : 'Bill month restored.')
+      : 'Change not confirmed. Check the refreshed bill month before choosing another action.'
+  } catch {
+    clearForecast('Bill month status unavailable. Reopen the register to check.')
+    statusLine.textContent = 'Change not confirmed. Reopen the register before choosing another action.'
+  } finally {
+    changingRehearsal = false
   }
 }
 
