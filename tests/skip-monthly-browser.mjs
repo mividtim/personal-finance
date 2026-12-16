@@ -106,7 +106,14 @@ try {
   assert.equal(sql('SELECT skipped FROM monthly_checking_occurrence_skips'),'f')
   assert.equal(unchanged(),baseline)
 
-  stage = 'flag off and log guard'
+  stage = 'opt-in overflow, flag off and log guard'
+  sql("INSERT INTO monthly_checking_debits SELECT 'fictional-checking','overflow-' || n,'2034-03-01','2034-03-01',-1 FROM generate_series(1,254) n")
+  await apply('2034-03-31')
+  await wait('#forecast','Projection withheld: too many saved monthly debits.')
+  assert.equal(await monthlyRows.count(),0)
+  assert.equal(await put(page,payload),409)
+  sql("DELETE FROM monthly_checking_debits WHERE account = 'fictional-checking' AND series_id LIKE 'overflow-%'")
+  assert.equal(unchanged(),baseline)
   const off = await start('1','0')
   await page.goto(off + new URL(freshPage.url()).search)
   await exact(full)
