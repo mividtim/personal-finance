@@ -1,0 +1,33 @@
+name: Fictional payroll cutoff
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  payroll-cutoff:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: ledger_smoke
+          POSTGRES_PASSWORD: disposable-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ledger_smoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify fictional payroll against native approved cutoff
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          git rev-parse HEAD
+          node --version
+          docker exec "$POSTGRES_CONTAINER" postgres --version
+          node tests/payroll-cutoff-postgres.mjs
