@@ -69,8 +69,8 @@ const cfg = {issuer:'https://fixture-access.example',audience:'candidate',ownerS
   kid:'ci',pem:keys.publicKey.export({type:'spki',format:'pem'})}
 const now = Math.floor(Date.now()/1000)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-const token = (subject, kid = cfg.kid, signer = keys, claims = {}) => {
-  const input = encode({alg:'RS256',typ:'JWT',kid})+'.'+encode({
+const token = (subject, kid = cfg.kid, signer = keys, claims = {}, format = {typ:'JWT'}) => {
+  const input = encode({alg:'RS256',kid,...format})+'.'+encode({
     iss:cfg.issuer,aud:[cfg.audience],sub:subject,email:'owner@example.invalid',type:'app',
     iat:now,nbf:now,exp:now+600,...claims})
   return input+'.'+sign('sha256',Buffer.from(input),signer.privateKey).toString('base64url')
@@ -173,7 +173,13 @@ try {
       await exited
     }
   }
-  await start()
+  const emailEdit = {SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerEmail})}
+  const ownerWithoutMarker = token('owner',cfg.kid,keys,{}, {})
+  const nonownerWithoutMarker = token('non-owner',cfg.kid,keys,{email:'nonowner@example.invalid'}, {})
+  const serviceWithoutMarker = token('owner',cfg.kid,keys,{common_name:'machine.access'}, {})
+  const wrongMarker = token('owner',cfg.kid,keys,{}, {typ:'jwt'})
+  privateCanaries.push(ownerWithoutMarker,nonownerWithoutMarker,serviceWithoutMarker,wrongMarker)
+  await start(emailEdit)
   const body = {id:'candidate-edit',description:'should not save',date:'2034-01-16',position:'5',delta:'-999'}
   const write = (headers={}, method='PUT', path='/scheduled', data=body) => new Promise((resolve,reject)=>{
     const req = request(target+path,{method,headers:{'Content-Type':'application/json',
@@ -182,7 +188,9 @@ try {
     })
     req.on('error',reject);req.end(method === 'GET' ? undefined : JSON.stringify(data))
   })
-  assert.equal(await write({[header]:other}),403)
+  for (const assertion of ['',nonownerWithoutMarker,serviceWithoutMarker,wrongMarker]) {
+    assert.equal(await write({[header]:assertion}),403)
+  }
   assert.equal(await write({[header]:'', 'Cf-Access-Authenticated-User-Email':'owner@example.invalid'}),403)
   assert.equal(await write({Host:new URL(origin).host,'X-Forwarded-Host':localHost}),403)
   assert.equal(await write({Origin:target,'X-Forwarded-Origin':origin}),403)
@@ -199,6 +207,19 @@ try {
     assert.equal((await page.goto(origin)).status(),200)
     return page
   }
+  const deniedPage = await browser.newPage({ignoreHTTPSErrors:true})
+  for (const assertion of ['',nonownerWithoutMarker,serviceWithoutMarker,wrongMarker]) {
+    proxyAssertion = assertion
+    assert.equal((await deniedPage.goto(origin)).status(),403)
+  }
+  await deniedPage.close()
+  proxyAssertion = owner
+  const markedPage = await open()
+  await markedPage.getByText('Candidate seed',{exact:true}).waitFor()
+  await markedPage.close()
+  proxyAssertion = ownerWithoutMarker
+  assert.equal(await write({[header]:ownerWithoutMarker},'POST'),405)
+  assert.equal(await write({[header]:ownerWithoutMarker},'POST','/statement-rehearsal/commit'),404)
   const page = await open()
   const row = page.locator('#entries tr').filter({hasText:'Candidate seed'})
   await row.getByRole('button',{name:'Edit'}).click()
@@ -225,7 +246,7 @@ try {
   await stop()
   refuse({})
   setupLogProfile()
-  await start()
+  await start(emailEdit)
   const reopened = await open()
   await reopened.getByText(committedDescription,{exact:true}).waitFor()
   assert.equal(await reopened.getByText('Outside horizon',{exact:true}).count(),0)
@@ -249,6 +270,8 @@ try {
   assert.equal(await reopened.locator('#saved-close-picker').count(),0)
   await reopened.close()
   await stop()
+  proxyAssertion = owner
+  console.log('Edit-only candidate: both marker forms allowed, edit persisted after process restart, denied identities and unavailable create/import verified.')
 
   psql(readFileSync('tests/candidate-create-role.sql','utf8'))
   const directArgs = '($1,$2,$3,$4,$5,$6)'
