@@ -1,0 +1,40 @@
+name: fictional purchase timing
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  purchase-timing:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16.10-bookworm
+        env:
+          POSTGRES_DB: easywind_synthetic
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d easywind_synthetic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Prepare disposable synthetic database
+        env:
+          PGPASSWORD: disposable-ci-only
+          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          psql -Xw -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCHEDULE_DB_PORT" -U postgres -d easywind_synthetic \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f tests/fixtures/purchase-timing-rehearsal.sql
+      - name: Verify purchase-timing comparison through the local register
+        env:
+          SCHEDULE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: node tests/purchase-timing-browser.mjs
