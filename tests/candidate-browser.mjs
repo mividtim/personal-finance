@@ -69,8 +69,8 @@ const cfg = {issuer:'https://fixture-access.example',audience:'candidate',ownerS
   kid:'ci',pem:keys.publicKey.export({type:'spki',format:'pem'})}
 const now = Math.floor(Date.now()/1000)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-const token = (subject, kid = cfg.kid, signer = keys, claims = {}) => {
-  const input = encode({alg:'RS256',typ:'JWT',kid})+'.'+encode({
+const token = (subject, kid = cfg.kid, signer = keys, claims = {}, includeFormatMarker = true) => {
+  const input = encode({alg:'RS256',kid,...(includeFormatMarker ? {typ:'JWT'} : {})})+'.'+encode({
     iss:cfg.issuer,aud:[cfg.audience],sub:subject,email:'owner@example.invalid',type:'app',
     iat:now,nbf:now,exp:now+600,...claims})
   return input+'.'+sign('sha256',Buffer.from(input),signer.privateKey).toString('base64url')
@@ -461,7 +461,15 @@ try {
   assert.equal(await get(token('synthetic-human','next',keys)),403)
   assert.equal(await write({[header]:'','Cf-Access-Authenticated-User-Email':ownerEmail},'GET','/'),403)
   assert.equal(current(),'-345')
-  proxyAssertion = emailOwner
+  const emailOwnerWithoutMarker = token('synthetic-human','next',nextKeys,{},false)
+  privateCanaries.push(emailOwnerWithoutMarker)
+  assert.equal(await get(emailOwnerWithoutMarker),200)
+  const serviceWithoutMarker = token('synthetic-human','next',nextKeys,{common_name:'machine.access'},false)
+  privateCanaries.push(serviceWithoutMarker)
+  assert.equal(await get(serviceWithoutMarker),403)
+  assert.equal(await write({[header]:serviceWithoutMarker}),403)
+  assert.equal(current(),'-345')
+  proxyAssertion = emailOwnerWithoutMarker
   const emailPage = await open()
   await emailPage.getByText(retryDescription,{exact:true}).waitFor()
   assert.ok(!emailPage.url().includes(ownerEmail))
@@ -473,7 +481,7 @@ try {
   assert.ok(output.includes('Candidate scheduled write could not be confirmed.'),
     'Expected generic application write refusal.')
   console.log('Candidate PostgreSQL and app diagnostics verified without scheduled-write or identity canaries.')
-  console.log('Candidate explicit signed-email owner allowed; invalid identities refused by HTTP with prior state unchanged.')
+  console.log('Candidate signed-email owner allowed with or without JWT format marker; invalid identities refused by HTTP with prior state unchanged.')
   console.log('Candidate generated-key overlap, retirement, timed eligibility, invalid/stale/missing refresh, recovery and route protection verified.')
   console.log('Candidate HTTPS Chromium edit, restricted create, lost response, field lock, fresh-process replay, conflict, and direct-write denials verified.')
 } finally {

@@ -86,3 +86,42 @@ test('configuration failures and signed parser errors deny without printing anyt
   assert.equal(result.stdout?.length, 0);
   assert.equal(result.stderr?.length, 0);
 });
+
+test('both application JWT format marker shapes verify for a fictional owner', () => {
+  const withoutMarker = { alg: 'RS256', kid };
+  const emailConfig = { issuer, audience, ownerEmail: claims.email, publicKeys: config.publicKeys };
+  for (const caller of [config, emailConfig]) {
+    assert.equal(verifyAccessOwner(signed(claims, header), caller, now), true, 'JWT marker');
+    assert.equal(verifyAccessOwner(signed(claims, withoutMarker), caller, now), true, 'omitted marker');
+  }
+});
+
+test('omitting the format marker leaves header, signature, claims and owner checks intact', () => {
+  const withoutMarker = { alg: 'RS256', kid };
+  const emailConfig = { issuer, audience, ownerEmail: claims.email, publicKeys: config.publicKeys };
+  const denied = [
+    ['wrong signature', signed(claims, withoutMarker, alternate.privateKey)],
+    ['wrong issuer', signed({ ...claims, iss: 'https://other.invalid' }, withoutMarker)],
+    ['wrong audience', signed({ ...claims, aud: ['other-app'] }, withoutMarker)],
+    ['future issue', signed({ ...claims, iat: now + 1 }, withoutMarker)],
+    ['before validity', signed({ ...claims, nbf: now + 1 }, withoutMarker)],
+    ['at expiry', signed({ ...claims, exp: now }, withoutMarker)],
+    ['wrong application type', signed({ ...claims, type: 'org' }, withoutMarker)],
+    ['service identity', signed({ ...claims, common_name: 'fictional-service', sub: '', email: undefined }, withoutMarker)],
+    ['wrong owner', signed({ ...claims, email: 'other@example.invalid', sub: 'other-subject' }, withoutMarker)],
+    ['wrong algorithm', signed(claims, { ...withoutMarker, alg: 'PS256' })],
+    ['unknown key', signed(claims, { ...withoutMarker, kid: 'unknown' })],
+    ['unrecognized header member', signed(claims, { ...withoutMarker, extra: true })],
+    ['nonobject header', signed(claims, [withoutMarker])]
+  ];
+  for (const [label, assertion] of denied) {
+    for (const caller of [config, emailConfig]) {
+      assert.equal(verifyAccessOwner(assertion, caller, now), false, label);
+    }
+  }
+  assert.equal(verifyAccessOwner(signed({ ...claims, common_name: 'fictional-service' }, withoutMarker),
+    emailConfig, now), false, 'service common_name with matching email and nonempty subject');
+  for (const typ of [null, 0, false, '', 'jwt', 'JWT ', 'application/jwt', [], {}]) {
+    assert.equal(verifyAccessOwner(signed(claims, { ...withoutMarker, typ }), emailConfig, now), false);
+  }
+});
