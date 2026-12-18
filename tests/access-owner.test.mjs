@@ -86,3 +86,12 @@ test('configuration failures and signed parser errors deny without printing anyt
   assert.equal(result.stdout?.length, 0);
   assert.equal(result.stderr?.length, 0);
 });
+
+test('both application JWT format marker shapes verify for a fictional owner', () => {
+  const { typ, ...withoutMarker } = header;
+  const emailConfig = { issuer, audience, ownerEmail: claims.email, publicKeys: config.publicKeys };
+  for (const caller of [config, emailConfig]) {
+    assert.equal(verifyAccessOwner(signed(claims, header), caller, now), true, 'JWT marker');
+    assert.equal(verifyAccessOwner(signed(claims, withoutMarker), caller, now), true, 'omitted marker');
+  }
+});
