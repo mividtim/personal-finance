@@ -48,7 +48,8 @@ export function accessOwnerResult(assertion, config, now) {
     if (parts.length !== 3) return 'verification';
     const [protectedHeader, claims, signature] = parts;
     const header = decodeObject(protectedHeader);
-    if (header.alg !== 'RS256' || header.typ !== 'JWT' || !text(header.kid) ||
+    // RFC 7519 §5.1 makes typ optional. When present, require exact JWT.
+    if (header.alg !== 'RS256' || (Object.hasOwn(header, 'typ') && header.typ !== 'JWT') || !text(header.kid) ||
         Object.keys(header).some((key) => !['alg', 'typ', 'kid'].includes(key))) return 'verification';
     const key = Map.prototype.get.call(publicKeys, header.kid);
     if (!(key instanceof KeyObject) || key.type !== 'public' || key.asymmetricKeyType !== 'rsa' ||
