@@ -310,3 +310,18 @@ projection. Card liability is shown separately and is not checking cash or
 part of the saved forecast. Reload resets opt-in. Other cutoffs, missing or
 review-needed evidence, and disabled or signed-owner modes never show the
 linked figures. This doesn't change the register, card or any payment.
+
+### Fictional purchase timing
+
+Use the fixture in `tests/fixtures/purchase-timing-rehearsal.sql` with the
+usual local migrations (001–005). Start the disposable loopback app with
+`SCHEDULE_PURCHASE_TIMING_REHEARSAL=1`. The optional local-only
+`SCHEDULE_PURCHASE_TIMING_RESERVE_CENTS=200000` selects the fixture's
+$2,000 reserve instead of the normal $500. Apply the approved 2034-02-28
+close and end the forecast 2034-04-05. Compare $2,000 on March 11 vs
+March 16 with a common April 5 installment of $400. Both end at $2,600;
+only March 11 falls below reserve. The lowest-balance date can be the
+opening close if no later balance is lower. Scenario debits follow saved
+effects on the same day. Nothing is saved or sent, rechecking the
+existing approved forecast uses only the usual read route, and the
+panel and script are absent in signed-owner and default modes.

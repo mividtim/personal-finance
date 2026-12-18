@@ -127,6 +127,8 @@ try {
     SCHEDULE_MONTHLY_CREATE_REHEARSAL:'1',
     SCHEDULE_MONTHLY_SKIP_REHEARSAL:'1',
     SCHEDULE_CARD_PAYOFF_REHEARSAL:'1',
+    SCHEDULE_PURCHASE_TIMING_REHEARSAL:'1',
+    SCHEDULE_PURCHASE_TIMING_RESERVE_CENTS:'200000',
     SCHEDULE_GATEWAY_CONFIG:JSON.stringify({issuer,audience,ownerSubject})}
   const candidate = Object.fromEntries(Object.entries({
     MODE:'synthetic',KEY_BUNDLE:bundlePath,DB_HOST:'127.0.0.1',DB_PORT:port,DB_NAME:'easywind_synthetic',DB_USER:user,
@@ -305,6 +307,10 @@ try {
   console.log('Signed-owner candidate: cancellation route and controls unavailable with the rehearsal flag on.')
   assert.equal(await reopened.locator('#worksheet-preview').count(),0)
   assert.equal(await reopened.locator('#card-payoff').count(),0)
+  assert.equal(await reopened.locator('#purchase-timing,script[src="/purchase-timing.js"]').count(),0)
+  assert.equal(await write({},'GET','/purchase-timing.js'),404)
+  assert.doesNotMatch(await reopened.locator('#default-horizon').textContent(),/\$2,000\.00/)
+  console.log('Signed candidate excluded fictional purchase comparison and its script even with rehearsal enabled.')
   assert.equal(await write({},'GET','/register-state?statement=2034-12-30&end=2035-01-02&worksheet=paper-harbor'),400)
   console.log('Signed candidate: fictional worksheet panel absent and worksheet range request refused.')
   assert.equal(await reopened.locator('#saved-close-picker').count(),0)

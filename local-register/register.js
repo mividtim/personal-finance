@@ -56,6 +56,38 @@ function renderPayoff(value) {
   }
 }
 let rangeApplied = false
+const purchasePanel = document.querySelector('#purchase-timing')
+const purchaseForm = purchasePanel?.querySelector('form')
+const purchaseFields = purchaseForm?.querySelector('fieldset')
+const purchaseOutput = purchasePanel?.querySelector('output')
+const purchaseResults = purchasePanel?.querySelector('table')
+const forecastReserve = BigInt(purchasePanel?.dataset.reserve ?? '50000')
+let purchaseGeneration = 0
+function clearPurchaseResults() {
+  if (!purchasePanel) return
+  purchaseOutput.textContent = ''
+  purchaseResults.tBodies[0].replaceChildren()
+  purchaseResults.hidden = true
+}
+function clearPurchaseTiming(resetInputs = false) {
+  if (!purchasePanel) return
+  purchaseGeneration++
+  clearPurchaseResults()
+  purchaseFields.disabled = true
+  if (resetInputs) purchaseForm.reset()
+}
+purchaseForm?.addEventListener('input', clearPurchaseResults)
+purchaseForm?.addEventListener('submit', event => {
+  event.preventDefault()
+  if (purchaseFields.disabled || !rangeApplied || !hasRange()) return
+  clearPurchaseResults()
+  const options = purchaseTimingInput(new FormData(purchaseForm), selected, params.get('end'))
+  if (!options) {
+    purchaseOutput.textContent = 'Enter two distinct dates after the close and within the forecast. Use positive dollar amounts with no more than two decimal places. An installment needs both an amount and a date on or after both purchase dates.'
+    return
+  }
+  refresh(false, options).catch(() => clearForecast('Opening could not be checked. Apply opening again to retry.'))
+})
 function clearWorksheet() {
   if (!worksheetPanel) return
   worksheetButton.disabled = true
@@ -66,6 +98,7 @@ function clearWorksheet() {
   worksheetTable.hidden = true
 }
 function invalidateWorksheet() {
+  clearPurchaseTiming(true)
   clearPayoff()
   if (monthlySkipRehearsal) for (const button of table.querySelectorAll('[data-monthly-occurrence] button')) {
     button.disabled = true
@@ -125,6 +158,7 @@ const lockOpening = locked => {
   if (savedCloseChoice) savedCloseChoice.disabled = locked || savedCloseChoice.options.length < 2
 }
 function clearForecast(message) {
+  clearPurchaseTiming()
   clearPayoff()
   clearWorksheet()
   openingStatus.textContent = message
@@ -147,6 +181,7 @@ openingForm.onsubmit = event => {
 }
 if (rangeForm) rangeForm.onsubmit = event => {
   event.preventDefault()
+  clearPurchaseTiming(true)
   rangeApplied = true
   selected = rangeForm.elements.close.value
   applyForecast(new URLSearchParams({statement:selected, end:rangeForm.elements.end.value}))
@@ -189,7 +224,8 @@ function reset() {
 }
 cancel.onclick = () => { reset(); statusLine.textContent = '' }
 
-async function refresh(compare = false) {
+async function refresh(compare = false, purchaseOptions = null) {
+  clearPurchaseTiming()
   clearPayoff()
   clearWorksheet()
   let worksheetApplicable = false
@@ -197,6 +233,8 @@ async function refresh(compare = false) {
   save.disabled = true
   // Clear verified figures before attempting to revalidate the database snapshot.
   if (selected || hasRange()) clearForecast('Checking statement close…')
+  const recheckPurchase = purchaseGeneration
+  let purchaseApplicable = false
   try {
     const generation = payoffGeneration
     const requestedPayoff = !!payoffOptIn?.checked && hasRange() &&
@@ -374,7 +412,7 @@ async function refresh(compare = false) {
         'Verified statement close ' + selected + ' · Opening ' + formatExactUsdCents(opening) +
           ' · Forecast starts ' + nextDay + (hasRange() ? ' · Ends ' + params.get('end') : '') :
         'Fictional sample opening $1,000.00 (not a verified statement close)'
-      const status = minimum < 0n ? 'Overdraft' : minimum < 50000n ? 'Below reserve' : 'On target'
+      const status = minimum < 0n ? 'Overdraft' : minimum < forecastReserve ? 'Below reserve' : 'On target'
       const omitted = selected ? entries.filter(entry => !entry.cancelled && !tracked.has(entry.id) && entry.date <= selected).length : 0
       const limitedScope = checks.length ? 'Tracked checks plus future scheduled items only.' : 'Future scheduled items only.'
       scopeNote.textContent = selected ? limitedScope + (Array.isArray(monthly) ? ' Includes saved monthly debits.' : '') + ' This is not verified spendable cash.' +
@@ -400,13 +438,23 @@ async function refresh(compare = false) {
         renderWorksheet(worksheet, opening, {balance, minimum}, entries, effects)
       }
     }
-    document.querySelector('#default-horizon').textContent = hasRange() ? 'Custom forecast range · Reserve $500.00' : '2034 forecast · Reserve $500.00'
+    if (purchasePanel && recheckPurchase === purchaseGeneration) {
+      purchaseApplicable = !!(rangeApplied && hasRange() && selected && valid && !review && monthly !== null)
+      if (purchaseOptions && purchaseApplicable) {
+        renderPurchaseTiming(purchaseResults, purchaseOptions, opening, selected, effects, forecastReserve, projectEffects)
+      } else if (purchaseOptions) {
+        purchaseOutput.textContent = 'A usable approved close and forecast are required. No comparison shown.'
+      }
+    }
+    document.querySelector('#default-horizon').textContent = (hasRange() ? 'Custom forecast range' : '2034 forecast') +
+      ' · Reserve ' + formatExactUsdCents(forecastReserve)
     save.disabled = false
     return entries
   } finally {
     await refreshSavedCloses()
     lockOpening(false)
     if (worksheetButton) worksheetButton.disabled = !(worksheetApplicable && rangeApplied)
+    if (purchaseFields && recheckPurchase === purchaseGeneration) purchaseFields.disabled = !purchaseApplicable
   }
 }
 
@@ -508,15 +556,18 @@ async function trackOutstandingCheck(entry, expectedClearing) {
 }
 
 // Same ordered, exact-cents running projection for both views.
-function projectEffects(opening, effects) {
-  let balance = opening, minimum = opening
+function projectEffects(opening, effects, openingDate = null) {
+  let balance = opening, minimum = opening, lowDate = openingDate
   const running = new Map()
   for (const effect of effects) {
     balance += BigInt(effect.delta)
-    if (balance < minimum) minimum = balance
+    if (balance < minimum) {
+      minimum = balance
+      lowDate = effect.date
+    }
     running.set(effect, balance)
   }
-  return {balance, minimum, running}
+  return {balance, minimum, running, lowDate}
 }
 function renderWorksheet(worksheet, opening, saved, entries, effects) {
   if (worksheet.name) worksheetPanel.querySelector('h2').textContent = 'Fictional ' + worksheet.name

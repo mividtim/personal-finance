@@ -48,6 +48,11 @@ const monthlyRehearsal = !candidate && !owner && process.env.SCHEDULE_MONTHLY_RE
 const monthlyCreate = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_CREATE_REHEARSAL === '1'
 const monthlySkip = monthlyRehearsal && process.env.SCHEDULE_MONTHLY_SKIP_REHEARSAL === '1'
 const cardPayoffRehearsal = !candidate && !owner && process.env.SCHEDULE_CARD_PAYOFF_REHEARSAL === '1'
+const purchaseTimingRehearsal = !candidate && !owner && process.env.SCHEDULE_PURCHASE_TIMING_REHEARSAL === '1'
+// Only the disposable local rehearsal can supply a different reserve.
+const purchaseTimingReserve = purchaseTimingRehearsal ?
+  (process.env.SCHEDULE_PURCHASE_TIMING_RESERVE_CENTS ?? '50000') : '50000'
+if (!/^\d{1,18}$/.test(purchaseTimingReserve)) throw new Error('Invalid fictional forecast reserve.')
 const monthlyLimit = 256
 const account = 'fictional-checking'
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
@@ -59,6 +64,7 @@ const assets = new Map([
   ['/register.js', ['register.js', 'text/javascript']],
   ['/exact-usd.js', ['../web/exact-usd.js', 'text/javascript']],
 ])
+if (purchaseTimingRehearsal) assets.set('/purchase-timing.js', ['purchase-timing.js', 'text/javascript'])
 
 // Fixed local, synthetic database. psql quotes all values as SQL literals;
 // -f - enables variable interpolation, unlike a SQL command passed via -c.
@@ -287,6 +293,29 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && assets.has(assetPath) && !((candidate || owner) && assetPath === '/statement-rehearsal.js')) {
       const [file, mime] = assets.get(assetPath)
       let content = await readFile(new URL(file, import.meta.url), 'utf8')
+      if (purchaseTimingRehearsal && assetPath === '/') {
+        content = content.replace('<section id="worksheet-preview"', `<section id="purchase-timing" data-reserve="${purchaseTimingReserve}">
+          <h2>Compare a fictional purchase</h2>
+          <p>Apply a saved close and date range first. Purchases and the optional installment follow saved effects on the same day. Nothing is saved.</p>
+          <form autocomplete="off" novalidate>
+            <fieldset disabled>
+              <legend>Two dates for the same purchase</legend>
+              <p><label>First possible date <input name="first" type="date" required></label></p>
+              <p><label>Second possible date <input name="second" type="date" required></label></p>
+              <p><label>Purchase amount ($) <input name="amount" inputmode="decimal" maxlength="19" required></label></p>
+              <p><label>Optional installment date <input name="installDate" type="date"></label></p>
+              <p><label>Optional installment amount ($) <input name="installment" inputmode="decimal" maxlength="19"></label></p>
+              <button>Compare purchase dates</button>
+            </fieldset>
+          </form>
+          <p><output aria-live="polite"></output></p>
+          <table aria-label="Purchase timing compared with saved forecast" hidden>
+            <thead><tr><th scope="col">Scenario</th><th scope="col">Earliest low date</th><th scope="col">Lowest balance</th><th scope="col">Reserve margin</th><th scope="col">Ending balance</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+        <section id="worksheet-preview"`).replace('<script src="/register.js">', '<script src="/purchase-timing.js"></script><script src="/register.js">')
+      }
       if (cardPayoffRehearsal && assetPath === '/') {
         content = content.replace('<section id="worksheet-preview"', `<section id="card-payoff">
           <h2>Fictional linked card payoff</h2>
