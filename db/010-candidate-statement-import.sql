@@ -15,6 +15,7 @@ END $$;
 CREATE ROLE easywind_csv_period_definer NOLOGIN NOINHERIT NOREPLICATION NOBYPASSRLS;
 GRANT USAGE ON SCHEMA public TO easywind_csv_period_definer;
 -- Native imports and approvals use stronger locks than SELECT/INSERT allow.
+-- PostgreSQL 16 lacks MAINTAIN. Do not substitute broader write grants.
 -- PostgreSQL 18 MAINTAIN provides those locks without UPDATE on transfers
 -- or workbook_entries. The role is not reachable through login/membership.
 GRANT MAINTAIN ON public.transfers, public.workbook_entries, public.checkpoints
@@ -25,6 +26,13 @@ GRANT INSERT ON public.workbook_entries, public.checkpoints,
   public.statement_close_provenance, public.csv_period_batches TO easywind_csv_period_definer;
 -- Required by the existing workbook-invalidation trigger.
 GRANT UPDATE (needs_review) ON public.checkpoints TO easywind_csv_period_definer;
+
+-- The restricted app fixture enables RLS here. Keep its policies intact.
+-- Native invalidation must also flag later checkpoints on this same account.
+CREATE POLICY import_checkpoint ON public.checkpoints TO easywind_csv_period_definer
+  USING (account = 'fictional-checking') WITH CHECK (account = 'fictional-checking');
+CREATE POLICY import_provenance ON public.statement_close_provenance TO easywind_csv_period_definer
+  USING (account = 'fictional-checking') WITH CHECK (account = 'fictional-checking');
 
 REVOKE EXECUTE ON FUNCTION
   public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb),
@@ -39,7 +47,8 @@ CREATE FUNCTION public.candidate_stage_csv_period(
   batch text, start_day date, end_day date,
   stated_open numeric, stated_close numeric, normalized_rows jsonb
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp AS $$
+SET search_path = pg_catalog, public, pg_temp
+SET DateStyle = 'ISO, YMD' AS $$
 BEGIN
   -- Not a substitute for parameter binding and a caller-side log preflight:
   -- errors before this function runs are outside this exception boundary.
