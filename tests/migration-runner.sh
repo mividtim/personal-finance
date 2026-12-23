@@ -80,7 +80,10 @@ wait "$b"
 n=$(wc -l <migrations/reviewed.sha256)
 test "$(sort "$tmp/a" "$tmp/b")" = "$(printf 'Applied 0 of %s migrations\nApplied %s of %s migrations' "$n" "$n" "$n")"
 test "$(python "$runner")" = "Applied 0 of $n migrations"
-test "$(sql fresh -c 'SELECT count(*) FROM schema_migrations')" = "$n"
+test "$n" = 9
+test "$(sql fresh -c "SELECT checksum || '  ' || filename FROM schema_migrations ORDER BY version")" =   "$(cat migrations/reviewed.sha256)"
+test "$(sql fresh -c "SELECT count(*) FROM pg_roles WHERE rolname='easywind_forecast_reader_definer'")" = 0
+test "$(sql fresh -c "SELECT count(*) FROM pg_proc WHERE proname='candidate_forecast_snapshot'")" = 0
 echo 'PASS fresh, serialized competing sessions and repeat no-op'
 
 sql legacy < db/001.sql
@@ -91,6 +94,10 @@ test -z "$(sql legacy -c "SELECT to_regclass('schema_migrations')")"
 # A separate synthetic release tree exercises the real CLI and transaction path.
 cp -r db migrations "$tmp/"
 runner="$tmp/migrations/run.py"
+# Exercise an additional optional capability only in the disposable copy.
+# A recursive runner would either reject the tree or execute the sentinel.
+echo 'SELECT 1/0;' >"$tmp/db/optional/synthetic-capability.sql"
+test "$(python "$runner")" = "Applied 0 of $n migrations"
 target failure
 touch "$tmp/db/optional.sql"
 refused 'unreviewed release contents'
@@ -120,8 +127,12 @@ refused "$failure"
 test "$(sql failure -c 'SELECT count(*) FROM accounts')" = 0
 test "$(sql failure -c "SELECT to_regclass('scheduled_entries') IS NULL")" = t
 test "$(sql failure -c 'SELECT version FROM schema_migrations')" = 1
+cp db/002-scheduled-entries.sql "$file"
+cp migrations/reviewed.sha256 "$tmp/migrations/"
+test "$(python "$runner")" = "Applied $((n - 1)) of $n migrations"
 runner=migrations/run.py
-python "$runner"
+test "$(python "$runner")" = "Applied 0 of $n migrations"
+echo 'PASS core-only receipts, optional provisioning excluded on apply and repeat'
 echo 'PASS failed SQL, data and history rollback, skipped deploy and clean retry'
 
 target fresh

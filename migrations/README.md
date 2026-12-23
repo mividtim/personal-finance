@@ -51,7 +51,12 @@ on the lock and history. Keep each file inside one plain BEGIN/COMMIT wrapper.
 The runner parses the interior for transaction commands and executes that
 interior and its receipt in one transaction. Never add nontransactional work,
 test data or optional grants/provisioning to the release sequence. Unexpected
-top-level db SQL blocks release until explicitly resolved. No glob is executed.
+top-level db SQL blocks release until explicitly resolved. Only the nine
+reviewed core files (001–009) are currently listed. Files under
+`db/optional/` are outside discovery and never applied. Adding files there
+does not change core history. Separately provisioning capabilities that alter
+public definitions can still trigger the drift guard and requires its own
+compatibility review.
 
 One direct connection holds a session advisory lock across history validation
 and every file. History must match a complete prefix. With no ledger, any
