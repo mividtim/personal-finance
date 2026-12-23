@@ -34,3 +34,16 @@ jobs:
             -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql \
             -f db/007-scheduled-cancellation.sql -f tests/candidate-forecast-read.sql
           echo 'Verified fixed scope, exact cross-year amounts, matched/outstanding effects, read-only role, refusal, and unchanged legacy range.'
+  signed-candidate-forecast-browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Exercise signed forecast through HTTPS Chromium and restricted PostgreSQL
+        run: bash tests/candidate-forecast-browser.sh
