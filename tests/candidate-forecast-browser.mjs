@@ -196,6 +196,11 @@ try {
   await open('/?statement=2034-12-31&end=2035-02-30')
   await page.getByText('Approved forecast range unavailable.',{exact:false}).waitFor()
   assert.equal(await summary.textContent(),'')
+  for (const suffix of ['cardPayoff=1','statement=2034-12-31&end=2035-01-05&cardPayoff=1']) {
+    await open('/?'+suffix)
+    await page.getByText('Could not load the register.',{exact:false}).waitFor()
+    assert.equal(await summary.textContent(),'')
+  }
   for (const value of [undefined,'invalid',assertion('non-owner')]) {
     forwardedAssertion = value
     assert.equal((await get('/saved-statement-closes')).status,403)

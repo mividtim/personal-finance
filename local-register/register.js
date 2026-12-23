@@ -248,7 +248,7 @@ async function refresh(compare = false, purchaseOptions = null) {
     const requestedPayoff = !!payoffOptIn?.checked && hasRange() &&
       rangeForm.elements.close.value === selected && rangeForm.elements.end.value === params.get('end')
     const query = new URLSearchParams(params)
-    query.delete('cardPayoff') // URL alone never opts in.
+    if (!signedRange) query.delete('cardPayoff') // URL alone never opts in.
     if (requestedPayoff) query.set('cardPayoff', '1')
     if (compare) query.set('worksheet', 'auto')
     const response = await fetch('/register-state?' + query)
