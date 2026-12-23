@@ -37,3 +37,32 @@ summary as review evidence alongside the applicable advisory and resolved
 dependency. A clean dependency diff can leave existing vulnerable dependencies
 outside the check's results.
 [GitHub dependency review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review)
+
+Keep this path-filtered workflow out of the always-required branch checks. On a
+PR outside those paths, GitHub skips the workflow and a required check would
+remain pending and block the PR. For dependency PRs, a failed or unavailable
+review needs investigation before approval. A dependency comparison error
+leaves advisory evaluation incomplete.
+[GitHub required-check troubleshooting](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+## Runtime and CI dependency inventory
+
+The GitHub Actions updater follows repository references in `uses:`. Those
+references and npm manifests leave the following components outside the
+configured update coverage. A workflow edit can trigger Dependency Review
+without adding these components to its dependency diff.
+[Dependabot ecosystem support](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions)
+
+| Component | Repository references | What to review |
+| --- | --- | --- |
+| `postgres:16.10-bookworm` and its Debian Bookworm base | [CI service](../.github/workflows/check.yml), [CI shell command](../.github/workflows/fictional-checking-cycle.yml), [test script](../tests/monthly-checking-postgres.sh), and [test harness](../tests/linked-card-postgres.mjs) | Check PostgreSQL advisories and the Debian packages in the image. Check all direct references when reviewing a replacement. |
+| `postgres:18.1-bookworm` and its Debian Bookworm base | [Restricted restore source and target services](../.github/workflows/restricted-pg18-restore.yml) | Review both services and run the restricted restore rehearsal with synthetic data after a change. |
+| GitHub-hosted `ubuntu-24.04` runner and preinstalled tools, including Docker and the PostgreSQL client | [Core CI](../.github/workflows/check.yml) and [restricted restore CI](../.github/workflows/restricted-pg18-restore.yml) | Check the runner image release and tool versions reported by the job. The runner label selects an image family whose contents change over time. |
+| Node.js 24 and its bundled npm | [Core CI's `setup-node` input](../.github/workflows/check.yml) and [local register prerequisites](../local-register/README.md) | Check Node.js security releases and record the actual `node` and `npm` versions exercised. Updating the `setup-node` action does not update the configured Node major. |
+| Playwright-managed Chromium and its OS libraries | [Core CI's `npx playwright install --with-deps chromium` step](../.github/workflows/check.yml) and [local smoke checks](../README.md#run-the-synthetic-smoke-checks) | Check the Chromium build and OS packages actually installed. npm monitoring covers the Playwright package and can change the browser it selects. The browser binary and OS libraries require their own review. |
+| Local PostgreSQL 16 instance and `psql` | [Local register prerequisites](../local-register/README.md) | Check versions installed in the local test environment and use the synthetic register rehearsal to verify changes. |
+
+Review these components manually during weekly dependency triage and when an
+applicable advisory appears. Record the versions or image digests actually used,
+the affected range, and the relevant synthetic checks in any patch PR. Follow
+the critical-update procedure above for applicable critical findings.
