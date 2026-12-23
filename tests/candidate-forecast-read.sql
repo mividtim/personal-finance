@@ -12,12 +12,12 @@ INSERT INTO scheduled_entries(account,id,effective,position,description,delta,ca
  ('fictional-checking','cancelled','2035-01-02',2,'Fictional cancelled',-1000,true),
  ('unrelated-checking','protected-other','2035-01-02',1,'Outside scope',-99999,false);
 INSERT INTO workbook_entries(workbook,sheet,source_row,account,effective,description,delta) VALUES
- ('fictional','posted',1,'fictional-checking','2035-01-03','Fictional posted check',-121);
+ ('fictional','posted',2,'fictional-checking','2035-01-03','Fictional posted check',-121);
 SELECT record_check_intent('fictional-checking','matched','2035-01-01');
 SELECT record_check_intent('fictional-checking','outstanding','2035-01-05');
 SELECT record_check_intent('fictional-checking','future','2036-01-02');
-SELECT record_check_observation('fictional-checking','fictional','posted',1);
-SELECT confirm_check_match('fictional-checking','fictional','posted',1,'matched');
+SELECT record_check_observation('fictional-checking','fictional','posted',2);
+SELECT confirm_check_match('fictional-checking','fictional','posted',2,'matched');
 
 CREATE ROLE candidate_legacy NOINHERIT;
 \i :legacy_sql
