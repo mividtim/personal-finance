@@ -16,11 +16,13 @@ function run(scenario, reviewedSha = sha) {
   assert.equal(result.signal, null);
   assert.equal(result.stderr, '');
   const trace = result.stdout.trim().split('\n').map(JSON.parse);
+  assert.match(trace[0].runId, /^[a-f0-9-]{36}$/);
   for (const entry of trace) {
     assert.equal(entry.mode, 'synthetic');
     assert.equal(entry.checkoutSha, sha);
     assert.equal(entry.reviewedSha, reviewedSha);
     assert.equal(entry.scenario, scenario);
+    assert.equal(entry.runId, trace[0].runId);
   }
   return { status: result.status, trace, result: trace.at(-1) };
 }
@@ -32,12 +34,15 @@ test('a release tests each build and publishes only its exact staged deployment'
   assert.deepEqual(rehearsal.result.routes, {
     preview: 'dpl_newPreview', production: 'dpl_newProduction',
   });
+  const targetSteps = [
+    'target-authorization', 'inspect-hosting', 'inspect-migration-target', 'build', 'qa',
+    'target-authorization', 'source-evidence', 'migrate', 'stage', 'smoke',
+    'target-authorization', 'source-evidence',
+  ];
   assert.deepEqual(rehearsal.trace.map(({ event }) => event), [
-    'lock-acquired', 'source-evidence',
-    'inspect-hosting', 'inspect-migration-target', 'build', 'qa', 'source-evidence', 'migrate', 'stage', 'smoke',
-    'source-evidence', 'alias-preview',
-    'inspect-hosting', 'inspect-migration-target', 'build', 'qa', 'source-evidence', 'migrate', 'stage', 'smoke',
-    'source-evidence', 'promote-production', 'lock-released', 'passed',
+    'lock-acquired', 'source-evidence', ...targetSteps, 'alias-preview',
+    'preview-acceptance-evidence', 'source-evidence', ...targetSteps, 'promote-production',
+    'lock-released', 'passed',
   ]);
   const builds = [];
   for (const [target, publication, stageCommand] of [
@@ -56,11 +61,27 @@ test('a release tests each build and publishes only its exact staged deployment'
     builds.push(staged.digest);
   }
   assert.notEqual(...builds);
+  const { receipt } = rehearsal.trace.find(({ event }) => event === 'preview-acceptance-evidence');
+  assert.deepEqual(receipt, {
+    target: 'preview', sha, runId: rehearsal.result.runId, issuer: 'ci:preview-acceptance-job',
+    id: 'dpl_newPreview', project: 'prj_fixture', digest: builds[0],
+    domain: 'finance-preview.invalid', accepted: true,
+  });
+  const authorization = rehearsal.trace.filter(({ event }) => event === 'target-authorization');
+  for (const target of ['preview', 'production']) {
+    const targetAuthorization = authorization.filter((entry) => entry.target === target);
+    assert.equal(targetAuthorization.length, 3);
+    for (const entry of targetAuthorization) {
+      assert.deepEqual(entry.receipt, {
+        target, identity: `ci:${target}-environment`, sha, runId: receipt.runId, granted: true,
+      });
+    }
+  }
 });
 
 for (const [scenario, reason, reviewedSha] of [
   ['pass', 'source', otherSha], ['approval', 'source'], ['unprotected', 'source'],
-  ['wrong-ref', 'source'], ['shared-database', 'isolation'],
+  ['wrong-ref', 'source'], ['shared-database', 'isolation'], ['shared-authority', 'isolation'],
 ]) {
   test(`${scenario === 'pass' ? 'checkout SHA mismatch' : scenario} blocks before build`, () => {
     const rehearsal = run(scenario, reviewedSha);
@@ -71,6 +92,38 @@ for (const [scenario, reason, reviewedSha] of [
       'lock-acquired', 'source-evidence', 'lock-released', 'blocked',
     ]);
     assert.deepEqual(rehearsal.result.routes, previous);
+  });
+}
+
+for (const fault of ['missing', 'stale', 'mismatch', 'wrong-artifact', 'failed',
+  'cross-target', 'untrusted', 'replayed']) {
+  test(`Preview acceptance ${fault} blocks Production before any target operation`, () => {
+    const rehearsal = run(`preview-acceptance-${fault}`);
+    assert.equal(rehearsal.status, 1);
+    assert.equal(rehearsal.result.reason, 'production:preview-acceptance');
+    assert.deepEqual(rehearsal.trace.slice(-4).map(({ event }) => event), [
+      'alias-preview', 'preview-acceptance-evidence', 'lock-released', 'blocked',
+    ]);
+    assert.equal(rehearsal.trace.some(({ target }) => target === 'production'), false);
+    assert.deepEqual(rehearsal.result.routes, { ...previous, preview: 'dpl_newPreview' });
+  });
+}
+
+for (const [target, fault] of [
+  ...['preview', 'production'].flatMap((lane) => ['missing', 'stale', 'denied', 'wrong']
+    .map((fault) => [lane, fault])),
+  ['production', 'cross'],
+]) {
+  test(`${target}: ${fault} target authority cannot authorize deployment`, () => {
+    const rehearsal = run(`${target}-${fault}-authority`);
+    assert.equal(rehearsal.status, 1);
+    assert.equal(rehearsal.result.reason, `${target}:authority`);
+    assert.deepEqual(rehearsal.trace.filter((entry) => entry.target === target)
+      .map(({ event }) => event), ['target-authorization']);
+    assert.equal(rehearsal.trace.some(({ event }) => event === 'promote-production'), false);
+    assert.deepEqual(rehearsal.result.routes, {
+      ...previous, preview: target === 'preview' ? previous.preview : 'dpl_newPreview',
+    });
   });
 }
 
@@ -92,10 +145,13 @@ for (const target of ['preview', 'production']) {
       assert.equal(rehearsal.status, 1);
       assert.equal(rehearsal.result.event, 'blocked');
       assert.equal(rehearsal.result.reason, `${target}:${reason}`);
-      assert.deepEqual(rehearsal.trace.filter((entry) => entry.target === target)
+      assert.deepEqual(rehearsal.trace.filter((entry) => entry.target === target &&
+        entry.event !== 'target-authorization')
         .map(({ event }) => event), ['inspect-hosting', ...gates.slice(0, last + 1)]);
       assert.equal(rehearsal.trace.some(({ event }) => event === 'promote-production'), false);
       assert.equal(rehearsal.trace.some(({ event }) => event === 'alias-preview'), target === 'production');
+      assert.equal(rehearsal.trace.some(({ event }) => event === 'preview-acceptance-evidence'),
+        target === 'production');
       assert.deepEqual(rehearsal.result.routes, {
         preview: target === 'production' || fault === 'auto-assigned' ? 'dpl_newPreview' : previous.preview,
         production: target === 'production' && fault === 'auto-assigned'
@@ -110,8 +166,18 @@ test('a change to main after the production smoke prevents promotion', () => {
   const rehearsal = run('stale-before-promote');
   assert.equal(rehearsal.status, 1);
   assert.equal(rehearsal.result.reason, 'source');
+  assert.deepEqual(rehearsal.trace.slice(-5).map(({ event }) => event), [
+    'smoke', 'target-authorization', 'source-evidence', 'lock-released', 'blocked',
+  ]);
+  assert.equal(rehearsal.result.routes.production, previous.production);
+});
+
+test('revoked Production authority after smoke prevents promotion', () => {
+  const rehearsal = run('production-revoked-before-promote');
+  assert.equal(rehearsal.status, 1);
+  assert.equal(rehearsal.result.reason, 'production:authority');
   assert.deepEqual(rehearsal.trace.slice(-4).map(({ event }) => event), [
-    'smoke', 'source-evidence', 'lock-released', 'blocked',
+    'smoke', 'target-authorization', 'lock-released', 'blocked',
   ]);
   assert.equal(rehearsal.result.routes.production, previous.production);
 });

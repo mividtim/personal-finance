@@ -5,7 +5,8 @@ It uses a read-only checkout with credentials discarded, no GitHub deployment
 environment, and no provider adapter. It invokes local Git and uses a directory
 as a lock. The fixture models a reviewed, protected main SHA, provider receipts,
 database targets, role bindings, and routing. The checkout SHA in each log is
-real. The review and main evidence in those logs is synthetic.
+real. The review, main, target authority and acceptance evidence in those logs
+is synthetic. Each invocation generates its own run ID.
 
 From a clean checkout with Node 24, run
 
@@ -13,6 +14,8 @@ From a clean checkout with Node 24, run
 candidate=$(git rev-parse HEAD)
 node release/rehearse.mjs "$candidate"
 node release/rehearse.mjs "$candidate" preview-wrong-db
+node release/rehearse.mjs "$candidate" preview-acceptance-cross-target
+node release/rehearse.mjs "$candidate" production-cross-authority
 node release/rehearse.mjs "$candidate" production-migration
 node release/rehearse.mjs "$candidate" stale-before-promote
 node --test tests/release-rehearsal.test.mjs
@@ -21,9 +24,9 @@ node --test tests/release-rehearsal.test.mjs
 The first command returns success and logs the Preview alias and Production
 promotion with the exact IDs smoked. Each fault command exits 1 and records
 where the release stopped and which fixture routes remain in effect. The test
-suite also checks the CLI exit codes, build/QA/stage receipts, access denial,
-routing ambiguity, and a competing invocation with the lock already held. The
-checkout lock fails immediately on contention and is released on normal
+suite also checks the CLI exit codes, build/QA/stage receipts, acceptance
+provenance, access denial, routing ambiguity, and a competing invocation with
+the lock already held. The checkout lock fails immediately on contention and is released on normal
 completion or failure. Terrapin is an isolated local rehearsal using fixtures.
 For a stale local lock after a process kill, first verify that no rehearsal is
 running before removing the lock directory from Git's common directory.
@@ -35,9 +38,9 @@ separately reviewed change and an authorized synthetic provider run.
 
 | Boundary | Preview | Production |
 | --- | --- | --- |
-| GitHub environment | Proposed `easywind-preview-synthetic`, main only | `easywind-synthetic`, main only, separately approved |
-| Vercel environment | Preview; assign the approved Preview domain after smoke | Production; stage without domains, then promote to the approved Production domain |
-| Neon data | Synthetic-only database and credentials | Distinct database and credentials; activation rehearsal uses authorized synthetic data |
+| GitHub environment | Proposed `easywind-preview-synthetic`, main only, distinct CI authority | `easywind-synthetic`, main only, distinct CI authority |
+| Vercel environment | Assign the approved Preview domain after smoke | Stage without domains, then promote to the approved Production domain |
+| Neon data | Synthetic-only database and credentials | Distinct database and credentials, with authorized synthetic data for activation rehearsal |
 | Migration access | GitHub environment, dedicated direct TLS migration binding | Separate GitHub environment and direct TLS migration binding |
 | Runtime access | Vercel Preview server-only, restricted pooled runtime binding | Vercel Production server-only, separate restricted pooled runtime binding |
 
@@ -69,16 +72,18 @@ blocked. A team-wide admin token is outside the contract. See
 
 1. Resolve the exact independently reviewed full SHA from protected GitHub
    evidence and compare it to the protected remote main tip and a clean
-   detached checkout. Require both protected environments to bind approval
-   and the run to that SHA. Validate again before each migration and routing
-   operation under the release lock. Treat missing evidence and a superseded
-   candidate as failures. Pin Actions by full commit and the Vercel CLI by a
+   detached checkout. Separately resolve each target's authorization from its
+   protected CI environment. Verify the target, expected authority identity,
+   granted decision, commit and current run attempt before using that
+   environment. Recheck authorization and source before each migration and
+   routing operation under the release lock. Treat missing evidence and a
+   superseded candidate as failures. Pin Actions by full commit and the Vercel CLI by a
    tested exact version. Keep release artifacts, approval evidence and outputs
    scoped to that run and SHA.
 2. Hold one stable release concurrency group, covering both targets from
    preflight through routing verification. Use `cancel-in-progress: false`.
-   Keep production approval inside the serialized release, with the same
-   approved SHA and the Preview evidence. Every release workflow that can
+   Keep Production eligibility inside the serialized release and require
+   Preview acceptance for that approved SHA. Every release workflow that can
    touch these routes must share the same group. Check for stale candidates
    when a queued job starts. The CI group protects the release sequence and
    PER-113 protects the database even if a migration runner connects outside
@@ -92,9 +97,9 @@ blocked. A team-wide admin token is outside the contract. See
    receipt to that digest, and verify it again before upload. Transfer the
    same sealed output to the upload step. Preview and Production can produce
    different bytes and each has its own build and receipt. Pull only settings
-   and build-time values intended for CI. Confirm the pinned CLI and project
-   can keep server-only runtime secrets out of pulled files and output;
-   otherwise leave the provider adapter blocked. See
+   and build-time values intended for CI. Keep the provider adapter blocked
+   until the pinned CLI and project can keep server-only runtime secrets out
+   of pulled files and output. See
    [Vercel build](https://vercel.com/docs/cli/build) and
    [Vercel prebuilt deploys](https://vercel.com/docs/cli/deploying-from-cli).
 4. For that target, invoke the merged PER-113 runner from the approved
@@ -121,18 +126,27 @@ blocked. A team-wide admin token is outside the contract. See
    Use a synthetic runtime marker without exposing DB details. Run the
    target's smoke checks before changing either of its stable routes.
 6. Map the smoked Preview ID to its verified generated URL and use
-   `vercel alias set <staged-preview-url> <preview-domain>`. Proceed with
-   Production only after that alias verifies. Use `vercel promote
-   <staged-production-id>` on the same Production ID that passed smoke,
-   then verify the stable route resolves to that ID with protection still
+   `vercel alias set <staged-preview-url> <preview-domain>`. Verify the alias
+   and record an immutable acceptance receipt from the protected Preview
+   acceptance job. Bind the receipt to the run attempt, reviewed SHA, Preview
+   target, project, staged deployment ID, Preview artifact digest and domain.
+   Require successful Preview health, access checks and routing. The fixture
+   derives this receipt from its stage, smoke and alias observations. Before
+   any Production work, verify the protected issuer and compare the receipt
+   with the current run and its observed Preview result. Then check Production's
+   separate CI authorization. The Production build still has its own digest and
+   QA receipt. Use `vercel promote <staged-production-id>` on the same
+   Production ID that passed smoke. Verify the stable route resolves to that ID with protection still
    active. See [Vercel deploy](https://vercel.com/docs/cli/deploy) and
    [Vercel promote](https://vercel.com/docs/cli/promote).
 
 ### Failure and acceptance
 
-- Source, hosting, isolation, build, QA and DB-target failures block migration
-  in the affected environment. Migration failure blocks upload. Stage, runtime
-  scope, protection and smoke failures block the affected routing command. A
+- Missing, failed, stale, replayed, cross-target or mismatched Preview acceptance
+  blocks all Production work. Source, authorization, hosting, isolation, build,
+  QA and DB-target failures block migration in the affected environment.
+  Migration failure blocks upload. Stage, runtime scope, protection and smoke
+  failures block the affected routing command. A
   Production failure after a successful Preview leaves that Preview in place.
   Preserve the previous Production route on pre-promotion failures. If a
   provider auto-assigns a route or returns an ambiguous receipt, stop and
