@@ -166,6 +166,15 @@ test('verified SOPS and per-stage identities boot only validated in-memory confi
     }
   });
 
+  await t.test('fails before spawning SOPS when Node would log the child environment', () => {
+    const [item] = items;
+    fails({
+      RELEASE_STAGE: item.stage,
+      SOPS_AGE_KEY: item.key.identity,
+      NODE_DEBUG: 'child_process'
+    }, 'requires child-process debug logging to be disabled');
+  });
+
   await t.test('keeps the migration identity and ciphertext outside the runtime package', () => {
     const ciphertext = encrypt({ role: 'finance_migration' }, migration.recipient);
     const args = [

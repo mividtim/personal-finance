@@ -19,7 +19,8 @@ reviewed activation. The choice of synthetic schema fields here is provisional.
 - The packaged SOPS binary receives one native age identity in its environment
   and ciphertext over stdin. Its only plaintext output is the captured stdout
   pipe. The loader drops the identity from Node's environment, discards child
-  stderr, bounds the child run, and returns a frozen object only after SOPS
+  stderr, bounds the child run, and refuses to spawn SOPS if Node child-process
+  debugging would log its environment. It returns a frozen object only after SOPS
   integrity verification and exact schema validation. Config startup failures
   surface as fixed messages. Treat application process memory, initial OS
   environment, crash dumps and privileged process inspection as sensitive.

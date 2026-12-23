@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { debuglog } from 'node:util';
 import { validateReleaseConfig } from './schema.ts';
 
 const stages = new Map([
@@ -20,6 +21,11 @@ function loadReleaseConfig() {
   delete process.env.SOPS_AGE_KEY;
   if (!identity || !/^AGE-SECRET-KEY-1[A-Z0-9]{58}$/.test(identity)) {
     throw new Error('Release configuration identity is missing or invalid');
+  }
+
+  // Node child-process debug output includes the supplied child environment.
+  if (debuglog('child_process').enabled) {
+    throw new Error('Release configuration requires child-process debug logging to be disabled');
   }
 
   let result;
