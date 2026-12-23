@@ -1,6 +1,8 @@
 # PER-116 Git-owned release rehearsal
 
-The pull request workflow runs a Node-only rehearsal from the exact PR head.
+The pull request workflow runs a Node-only rehearsal from the exact PR head
+and verifies that it contains the base SHA from the PR event. It publishes
+selected raw synthetic CLI records in the check annotations as well as the job log.
 It uses a read-only checkout with credentials discarded, no GitHub deployment
 environment, and no provider adapter. It invokes local Git and uses a directory
 as a lock. The fixture models a reviewed, protected main SHA, provider receipts,
@@ -102,6 +104,12 @@ blocked. A team-wide admin token is outside the contract. See
    of pulled files and output. See
    [Vercel build](https://vercel.com/docs/cli/build) and
    [Vercel prebuilt deploys](https://vercel.com/docs/cli/deploying-from-cli).
+
+   The runtime configuration contract is one canonical SOPS JSON document
+   per stage. Bootstrap selects the document for the runtime, and consumers
+   use typed fields through a common interface. Stage selection belongs at
+   bootstrap. The release build and synthetic rehearsal never decrypt the
+   runtime document. PER-119 owns the loader.
 4. For that target, invoke the merged PER-113 runner from the approved
    checkout as `python migrations/run.py`. Its [draft interface](https://github.com/mividtim/personal-finance/pull/97)
    uses `MIGRATION_HOST`, `MIGRATION_PORT`, `MIGRATION_DATABASE`,
