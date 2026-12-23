@@ -1,0 +1,33 @@
+name: Synthetic release rehearsal
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-rehearsal.yml
+      - release/**
+      - tests/release-rehearsal.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Verify exact head and run synthetic entrypoint
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test -z "$(git status --porcelain)"
+          node --version
+          node release/rehearse.mjs "$PR_HEAD"
+          node --test tests/release-rehearsal.test.mjs
