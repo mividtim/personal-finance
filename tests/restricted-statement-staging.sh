@@ -61,7 +61,7 @@ SQL
 reject_install() {
   local prior
   prior=$(provision_state)
-  if owner < db/010-candidate-statement-import.sql >"$work/out" 2>"$work/err"; then
+  if owner < db/optional/candidate-statement-import.sql >"$work/out" 2>"$work/err"; then
     echo 'Unexpected statement import provisioning' >&2
     exit 1
   fi
@@ -79,7 +79,7 @@ for operation in 'public.stage_csv_period(text,text,date,date,numeric,numeric,js
   owner -c "REVOKE EXECUTE ON FUNCTION $operation FROM import_probe"
 done
 echo 'Named default and both native grants refused with provisioning rolled back.'
-owner < db/010-candidate-statement-import.sql
+owner < db/optional/candidate-statement-import.sql
 test "$(probe -c 'SELECT session_user = current_user AND session_user = $$import_probe$$')" = t
 test "$(owner -c "SELECT NOT rolcanlogin AND NOT rolbypassrls AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT EXISTS (SELECT FROM pg_auth_members WHERE roleid=pg_roles.oid OR member=pg_roles.oid) FROM pg_roles WHERE rolname='easywind_csv_period_definer'")" = t
 rows='[[2,"2034-03-01","fictional-checking","PER109_CANARY_CREDIT","53"],[4,"2034-03-31","fictional-checking","PER109_CANARY_DEBIT","-3"]]'
