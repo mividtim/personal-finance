@@ -90,4 +90,29 @@ END $$;
 ALTER FUNCTION public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)
   OWNER TO easywind_csv_period_definer;
 REVOKE ALL ON FUNCTION public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb) FROM PUBLIC;
+-- ALTER OWNER and REVOKE FROM PUBLIC can leave named grants in place.
+-- Refuse the whole install rather than stripping existing callers' access.
+DO $$
+DECLARE
+  definer_oid constant oid := 'easywind_csv_period_definer'::regrole;
+  admin_oid constant oid := current_user::regrole;
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM (VALUES
+      ('public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)'::regprocedure, definer_oid),
+      ('public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)'::regprocedure, admin_oid),
+      ('public.approve_statement_close(text,date,date,text,text,numeric)'::regprocedure, admin_oid)
+    ) AS expected(routine, owner_oid)
+    JOIN pg_catalog.pg_proc p ON p.oid = expected.routine
+    LEFT JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+    ) acl ON true
+    WHERE p.proowner <> expected.owner_oid
+       OR acl.grantee NOT IN (expected.owner_oid, definer_oid)
+       OR (acl.grantee <> expected.owner_oid AND acl.is_grantable)
+  ) THEN
+    RAISE EXCEPTION 'Unexpected statement import function privileges' USING ERRCODE = '42501';
+  END IF;
+END $$;
 COMMIT;

@@ -48,7 +48,37 @@ SELECT table_name,column_name,privilege_type FROM information_schema.column_priv
   WHERE table_schema='public' ORDER BY 1,2,3;
 SQL
 }
+# Inject one unexpected ACL at a time using the existing synthetic login.
+# Each failed install must leave the prior grants and role policies intact.
+provision_state() {
+  owner <<'SQL'
+SELECT oid, proacl FROM pg_proc WHERE pronamespace='public'::regnamespace ORDER BY oid;
+SELECT oid, defaclacl FROM pg_default_acl ORDER BY oid;
+SELECT oid, polroles FROM pg_policy ORDER BY oid;
+SELECT to_regrole('easywind_csv_period_definer') IS NULL;
+SQL
+}
+reject_install() {
+  local prior
+  prior=$(provision_state)
+  if owner < db/010-candidate-statement-import.sql >"$work/out" 2>"$work/err"; then
+    echo 'Unexpected statement import provisioning' >&2
+    exit 1
+  fi
+  grep -Fq 'Unexpected statement import function privileges' "$work/err"
+  test "$(provision_state)" = "$prior"
+}
 prior_rights=$(app_rights)
+owner -c 'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO import_probe'
+reject_install
+owner -c 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM import_probe'
+for operation in 'public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)' \
+                 'public.approve_statement_close(text,date,date,text,text,numeric)'; do
+  owner -c "GRANT EXECUTE ON FUNCTION $operation TO import_probe"
+  reject_install
+  owner -c "REVOKE EXECUTE ON FUNCTION $operation FROM import_probe"
+done
+echo 'Named default and both native grants refused with provisioning rolled back.'
 owner < db/010-candidate-statement-import.sql
 test "$(probe -c 'SELECT session_user = current_user AND session_user = $$import_probe$$')" = t
 test "$(owner -c "SELECT NOT rolcanlogin AND NOT rolbypassrls AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT EXISTS (SELECT FROM pg_auth_members WHERE roleid=pg_roles.oid OR member=pg_roles.oid) FROM pg_roles WHERE rolname='easywind_csv_period_definer'")" = t
