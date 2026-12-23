@@ -1,0 +1,36 @@
+name: signed candidate forecast capability PostgreSQL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  candidate-forecast-capability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify execute-only candidate forecast snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=easywind-per108-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+          legacy="$(mktemp)"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -f "$legacy"' EXIT
+          sed 's/\bpostgres\b/candidate_legacy/g' tests/restricted-pg18-role.sql > "$legacy"
+          docker run --rm -d --name "$name" -p 127.0.0.1::5432 \
+            -e POSTGRES_DB=easywind_synthetic -e POSTGRES_PASSWORD=disposable-ci-only \
+            postgres:18.6-bookworm >/dev/null
+          mapping="$(docker port "$name" 5432/tcp)"
+          [[ "$mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          export PGHOST=127.0.0.1 PGPORT="${BASH_REMATCH[1]}" PGUSER=postgres PGDATABASE=easywind_synthetic
+          export PGPASSWORD=disposable-ci-only
+          for i in {1..60}; do
+            if pg_isready >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          psql -XAtw -c 'SHOW server_version'
+          psql -XAtw -v ON_ERROR_STOP=1 -v legacy_sql="$legacy" \
+            -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql \
+            -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql \
+            -f db/007-scheduled-cancellation.sql -f tests/candidate-forecast-read.sql
+          echo 'Verified fixed scope, exact cross-year amounts, matched/outstanding effects, read-only role, refusal, and unchanged legacy range.'
