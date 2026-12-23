@@ -68,6 +68,11 @@ jobs:
               cat "$transcript"
               echo '~~~'
             } >> "$GITHUB_STEP_SUMMARY"
+            evidence="$(cat "$transcript")"
+            evidence="${evidence//%/%25}"
+            evidence="${evidence//$'\r'/%0D}"
+            evidence="${evidence//$'\n'/%0A}"
+            printf '::notice title=Register PostgreSQL TLS evidence::%s\n' "$evidence"
           fi
       - name: Upload the rehearsal transcript
         if: always()
