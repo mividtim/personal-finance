@@ -23,9 +23,28 @@ CREATE ROLE candidate_legacy NOINHERIT;
 \i :legacy_sql
 ALTER POLICY fixture_schedule ON public.scheduled_entries TO candidate_legacy
   USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');
+
+-- Simulate a DBA whose default function grants would silently opt in a caller.
+CREATE ROLE no_forecast NOINHERIT;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO no_forecast;
+\set ON_ERROR_STOP off
+\ir ../db/optional/candidate-forecast-read.sql
+\set ON_ERROR_STOP on
+SELECT :'LAST_ERROR_SQLSTATE' = 'P1081' AS refused_default_grant \gset
+\if :refused_default_grant
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'Expected refusal of named default EXECUTE'; END $$;
+\endif
+DO $$ BEGIN
+  IF to_regprocedure('public.candidate_forecast_snapshot(text,date,date,date,date)') IS NOT NULL
+    OR to_regrole('easywind_forecast_reader_definer') IS NOT NULL
+    OR EXISTS (SELECT FROM pg_policy WHERE polname = 'candidate_forecast_read')
+  THEN RAISE EXCEPTION 'Refused provisioning left objects behind'; END IF;
+END $$;
+\echo Verified named default EXECUTE refusal and atomic rollback
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM no_forecast;
 \ir ../db/optional/candidate-forecast-read.sql
 CREATE ROLE forecast_app NOINHERIT;
-CREATE ROLE no_forecast NOINHERIT;
 GRANT USAGE ON SCHEMA public TO forecast_app, no_forecast;
 GRANT EXECUTE ON FUNCTION public.candidate_forecast_snapshot(text,date,date,date,date) TO forecast_app;
 

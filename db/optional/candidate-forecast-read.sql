@@ -111,4 +111,20 @@ BEGIN
 END $$;
 ALTER FUNCTION public.candidate_forecast_snapshot(text,date,date,date,date) OWNER TO easywind_forecast_reader_definer;
 REVOKE ALL ON FUNCTION public.candidate_forecast_snapshot(text,date,date,date,date) FROM PUBLIC;
+-- Named grants from the creator's default privileges survive the owner change.
+-- Refuse provisioning before commit so every caller requires explicit opt-in.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc p
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))
+    ) acl
+    WHERE p.oid = 'public.candidate_forecast_snapshot(text,date,date,date,date)'::regprocedure
+      AND acl.privilege_type = 'EXECUTE' AND acl.grantee <> p.proowner
+  ) THEN
+    RAISE EXCEPTION 'Unexpected non-owner EXECUTE on candidate forecast snapshot'
+      USING ERRCODE = 'P1081';
+  END IF;
+END $$;
 COMMIT;
