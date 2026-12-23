@@ -81,7 +81,7 @@ n=$(wc -l <migrations/reviewed.sha256)
 test "$(sort "$tmp/a" "$tmp/b")" = "$(printf 'Applied 0 of %s migrations\nApplied %s of %s migrations' "$n" "$n" "$n")"
 test "$(python "$runner")" = "Applied 0 of $n migrations"
 test "$n" = 9
-test "$(sql fresh -c "SELECT checksum || '  ' || filename FROM schema_migrations ORDER BY version")" =   "$(cat migrations/reviewed.sha256)"
+test "$(sql fresh -c "SELECT checksum || '  ' || filename FROM schema_migrations ORDER BY version")" = "$(cat migrations/reviewed.sha256)"
 test "$(sql fresh -c "SELECT count(*) FROM pg_roles WHERE rolname='easywind_forecast_reader_definer'")" = 0
 test "$(sql fresh -c "SELECT count(*) FROM pg_proc WHERE proname='candidate_forecast_snapshot'")" = 0
 echo 'PASS fresh, serialized competing sessions and repeat no-op'
@@ -97,6 +97,7 @@ runner="$tmp/migrations/run.py"
 # Exercise an additional optional capability only in the disposable copy.
 # A recursive runner would either reject the tree or execute the sentinel.
 echo 'SELECT 1/0;' >"$tmp/db/optional/synthetic-capability.sql"
+target fresh
 test "$(python "$runner")" = "Applied 0 of $n migrations"
 target failure
 touch "$tmp/db/optional.sql"
