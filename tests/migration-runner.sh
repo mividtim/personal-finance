@@ -47,6 +47,8 @@ refused() {
   echo "PASS $1"
 }
 target fresh
+test -s db/optional/candidate-forecast-read.sql
+test -s db/optional/candidate-statement-import.sql
 MIGRATION_DATABASE=postgres refused 'target refused'
 MIGRATION_HOST=ep-example-pooler.region.neon.tech MIGRATION_PORT=5432 \
   MIGRATION_EXPECTED_TARGET=finance_migrator@ep-example-pooler.region.neon.tech:5432/fresh \
@@ -72,6 +74,9 @@ a=$!
 python "$runner" >"$tmp/b" &
 b=$!
 wait_locks false 2
+test "$(sql fresh -c "SELECT count(*) FROM pg_stat_ssl JOIN pg_locks USING (pid)
+  WHERE ssl AND locktype='advisory' AND classid=113 AND objid=1 AND NOT granted")" = 2
+echo 'PASS both TLS sessions waiting for the same advisory lock'
 sql fresh -c "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory'
   AND classid=113 AND objid=1 AND granted" >/dev/null
 wait "$holder" || true
@@ -84,6 +89,9 @@ test "$n" = 9
 test "$(sql fresh -c "SELECT checksum || '  ' || filename FROM schema_migrations ORDER BY version")" = "$(cat migrations/reviewed.sha256)"
 test "$(sql fresh -c "SELECT count(*) FROM pg_roles WHERE rolname='easywind_forecast_reader_definer'")" = 0
 test "$(sql fresh -c "SELECT count(*) FROM pg_proc WHERE proname='candidate_forecast_snapshot'")" = 0
+test "$(sql fresh -c "SELECT count(*) FROM pg_roles WHERE rolname='easywind_csv_period_definer'")" = 0
+test "$(sql fresh -c "SELECT count(*) FROM pg_proc WHERE proname='candidate_stage_csv_period'")" = 0
+echo 'PASS exact 001-009 receipts, forecast and statement import roles and functions absent'
 echo 'PASS fresh, serialized competing sessions and repeat no-op'
 
 sql legacy < db/001.sql
