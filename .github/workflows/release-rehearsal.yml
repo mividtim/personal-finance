@@ -36,9 +36,11 @@ jobs:
           node --version
           trace=$(mktemp)
           node release/rehearse.mjs "$PR_HEAD" | tee "$trace"
-          while IFS= read -r event; do
-            printf '::notice title=Synthetic CLI receipt::%s\n' "$event"
-          done < <(grep -E '"event":"(preview-acceptance-evidence|promote-production|passed)"|"event":"target-authorization","target":"production"' "$trace")
+          receipts=$(jq -cs 'map(select(
+            .event == "preview-acceptance-evidence" or .event == "promote-production" or
+            .event == "passed" or (.event == "target-authorization" and .target == "production")
+          ))' "$trace")
+          printf '::notice title=Synthetic CLI receipts::%s\n' "$receipts"
           for fault in preview-acceptance-{missing,stale,mismatch,failed,cross-target,replayed} production-{cross-authority,revoked-before-promote}; do
             status=0
             node release/rehearse.mjs "$PR_HEAD" "$fault" > "$trace" || status=$?
