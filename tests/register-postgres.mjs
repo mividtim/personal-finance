@@ -191,6 +191,10 @@ server_tls_ca_file = ${join(temp, 'server.crt')}
 }
 
 try {
+  if (process.env.REGISTER_TEST_REQUIRE_PGBOUNCER === '1' && !process.env.REGISTER_TEST_PGBOUNCER) {
+    stage = 'PgBouncer required but REGISTER_TEST_PGBOUNCER is unset'
+    throw new Error('missing PgBouncer executable')
+  }
   command('openssl', ['req', '-new', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
     '-keyout', join(temp, 'server.key'), '-out', join(temp, 'server.crt')])

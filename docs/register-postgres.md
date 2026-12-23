@@ -61,6 +61,11 @@ transaction pooling with a single backend, TLS on both legs and named
 prepared statements disabled. The test provisions all passwords and
 certificates locally for the fixture.
 
+The Register PostgreSQL TLS pull request workflow requires both modes. It
+checks out the exact PR head and records the PR base, merge base, actual head,
+runtime versions and sanitized rehearsal output in its log and transcript
+artifact. Set `REGISTER_TEST_REQUIRE_PGBOUNCER=1` to enforce pooling locally.
+
 `pg` is pinned to 8.23.1, published on 2026-09-30. The committed lockfile pins
 its dependency tree with registry integrity hashes. The rehearsal checks
 the adapter exports directly over PostgreSQL wire connections. Vercel handler
