@@ -1,0 +1,124 @@
+import {createPublicKey} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {assets} from '../../hosted/assets.mjs'
+import {signedRegisterOptions, withoutRehearsal, withoutWorksheet} from '../../local-register/signed-register-html.mjs'
+import {bundledFaviconUrls, defaultFaviconLink, renderFavicon} from '../favicon.ts'
+import {withHostedAdmission} from './hosted-admission.mjs'
+import {createRegisterPostgres} from './register-postgres.mjs'
+
+function send(res, code, payload, format = 'application/json') {
+  res.writeHead(code, {
+    'Content-Type': format + '; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'",
+  })
+  res.end(format === 'application/json' ? JSON.stringify(payload) : payload)
+}
+
+async function readBody(req) {
+  const chunks = []
+  let length = 0
+  // The Node launcher has helpers disabled. Keep the raw body bounded.
+  for await (const chunk of req.iterator({destroyOnReturn: false})) {
+    length += chunk.length
+    if (length > 2048) return null
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)))
+  } catch {
+    return null
+  }
+}
+
+function databaseSettings(raw, ca) {
+  const url = new URL(raw)
+  return {
+    SCHEDULE_POSTGRES_HOST: url.hostname,
+    SCHEDULE_POSTGRES_PORT: url.port,
+    SCHEDULE_POSTGRES_USER: url.username,
+    SCHEDULE_POSTGRES_PASSWORD: decodeURIComponent(url.password),
+    SCHEDULE_POSTGRES_DATABASE: url.pathname.slice(1),
+    SCHEDULE_POSTGRES_CA: ca,
+  }
+}
+
+async function withDatabase(settings, operation) {
+  const db = createRegisterPostgres(settings)
+  try {
+    return await operation(db)
+  } finally {
+    await db.close()
+  }
+}
+
+const packaged = file => readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
+
+export function createHostedRegister(config) {
+  const hosting = config.fixtureHosting
+  if (!hosting || config.features.forecastRead || !bundledFaviconUrls.includes(config.assets.faviconUrl)) {
+    throw new Error('Hosted fixture configuration required.')
+  }
+
+  const publicKey = createPublicKey(hosting.publicKey)
+  const modulus = publicKey.asymmetricKeyDetails?.modulusLength
+  if (publicKey.asymmetricKeyType !== 'rsa' || !(modulus >= 2048 && modulus <= 4096)) {
+    throw new Error('Invalid hosted fixture key.')
+  }
+  const trust = {
+    issuer: hosting.issuer, audience: hosting.audience, ownerSubject: config.auth.ownerSubject,
+    publicKeys: new Map([[hosting.kid, publicKey]]),
+  }
+  const readSettings = databaseSettings(config.database.connectionUrl, hosting.databaseCa)
+  const editSettings = databaseSettings(hosting.editConnectionUrl, hosting.databaseCa)
+  const registerHtml = signedRegisterOptions(withoutWorksheet(withoutRehearsal(packaged('local-register/register.html'))), {
+    label: 'Synthetic signed-owner edit-only rehearsal.',
+  })
+  const html = renderFavicon(registerHtml.replace('<title>', defaultFaviconLink + '\n<title>'), config.assets)
+  const files = new Map([...assets].map(([path, [file, type]]) => [path, [packaged(file), type]]))
+
+  return withHostedAdmission({
+    host: new URL(hosting.origin).host,
+    writeOrigin: hosting.origin,
+    loadTrust() {
+      const now = Math.floor(Date.now() / 1000)
+      return now < hosting.expiresAt ? {config: trust, now} : null
+    },
+  }, async (req, res) => {
+    try {
+      const queryAt = req.url.indexOf('?')
+      const path = queryAt < 0 ? req.url : req.url.slice(0, queryAt)
+      if (req.method === 'GET') {
+        if (path === '/' || path === '/index') return send(res, 200, html, 'text/html')
+        const file = files.get(req.url)
+        if (file) return send(res, 200, ...file)
+        if (path === '/register-state') {
+          const params = new URLSearchParams(queryAt < 0 ? '' : req.url.slice(queryAt + 1))
+          if (params.size && (params.size !== 1 || !params.has('statement'))) {
+            return send(res, 400, {error: 'Invalid register request.'})
+          }
+          const result = await withDatabase(readSettings, db => db.readRegister(params.get('statement') || null))
+          return send(res, 200, result)
+        }
+        if (req.url === '/scheduled') {
+          const {entries} = await withDatabase(readSettings, db => db.readRegister())
+          return send(res, 200, entries)
+        }
+      }
+      if (req.method === 'PUT' && req.url === '/scheduled') {
+        const data = await readBody(req)
+        if (!data) return send(res, 400, {error: 'Invalid scheduled entry.'})
+        await withDatabase(editSettings, db => db.editScheduledEntry(data))
+        return send(res, 200, {saved: true})
+      }
+      if (req.url === '/scheduled') return send(res, 405, {error: 'Method not allowed.'})
+      return send(res, 404, {error: 'Not found.'})
+    } catch (error) {
+      if (error.message === 'Invalid register database request.') {
+        return send(res, 400, {error: 'Invalid register request.'})
+      }
+      return send(res, 503, {error: 'Database operation could not be confirmed.'})
+    }
+  })
+}

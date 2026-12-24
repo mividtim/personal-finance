@@ -1,0 +1,15 @@
+export function withoutRehearsal(content) {
+  return content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
+    .replace('<script src="/statement-rehearsal.js"></script>', '')
+}
+
+export function signedRegisterOptions(content, {create, forecast, label}) {
+  if (!forecast) content = content.replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
+  if (!create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
+  return content.replace('Local PostgreSQL test only.', label)
+}
+
+export function withoutWorksheet(content, forecast) {
+  content = content.replace(/<section id="worksheet-preview"[^>]*>[\s\S]*?<\/section>/, '')
+  return forecast ? content : content.replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
+}
