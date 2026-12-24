@@ -127,14 +127,16 @@ REVOKE ALL ON FUNCTION public.candidate_stage_csv_period(text,date,date,numeric,
 DO $$
 DECLARE
   definer_oid constant oid := 'easywind_csv_period_definer'::regrole;
-  admin_oid constant oid := current_user::regrole;
+  -- The optional DBA can differ from the owner of the core migration objects.
+  core_owner constant oid := (SELECT relowner FROM pg_catalog.pg_class
+    WHERE oid = 'public.accounts'::regclass);
 BEGIN
   IF EXISTS (
     SELECT 1
     FROM (VALUES
       ('public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)'::regprocedure, definer_oid),
-      ('public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)'::regprocedure, admin_oid),
-      ('public.approve_statement_close(text,date,date,text,text,numeric)'::regprocedure, admin_oid)
+      ('public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)'::regprocedure, core_owner),
+      ('public.approve_statement_close(text,date,date,text,text,numeric)'::regprocedure, core_owner)
     ) AS expected(routine, owner_oid)
     JOIN pg_catalog.pg_proc p ON p.oid = expected.routine
     LEFT JOIN LATERAL pg_catalog.aclexplode(
