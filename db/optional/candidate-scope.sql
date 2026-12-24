@@ -5,13 +5,15 @@ REVOKE ALL ON SCHEMA easywind_scope FROM PUBLIC;
 
 CREATE TABLE easywind_scope.capability (
   login_role regrole PRIMARY KEY,
-  capability text NOT NULL CHECK (capability IN ('forecast', 'import', 'schedule')),
+  capability text NOT NULL CHECK (capability IN ('forecast', 'import', 'schedule', 'opening')),
   account text NOT NULL CHECK (length(account) BETWEEN 1 AND 512 AND btrim(account) <> ''),
   currency text NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
   first_day date NOT NULL,
   last_day date NOT NULL,
   FOREIGN KEY (account, currency) REFERENCES public.accounts(id, currency),
-  CHECK (first_day BETWEEN DATE '0001-01-02' AND last_day AND last_day <= DATE '9999-12-31'),
+  CHECK (first_day BETWEEN DATE '0001-01-01' AND last_day AND last_day <= DATE '9999-12-31'),
+  CHECK (capability <> 'opening' OR (first_day = last_day AND last_day < DATE '9999-12-31')),
+  CHECK (capability = 'opening' OR first_day >= DATE '0001-01-02'),
   CHECK (capability <> 'forecast' OR first_day < last_day)
 );
 
@@ -30,6 +32,20 @@ SET search_path = pg_catalog, pg_temp AS $$
     SELECT FROM easywind_scope.for_session(operation) s
     WHERE s.account = row_account AND (row_day IS NULL OR row_day BETWEEN s.first_day AND s.last_day)
   );
+$$;
+
+-- A caller-side preflight and parameter binding are still required.
+CREATE FUNCTION easywind_scope.safe_write_logging()
+RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT current_setting('log_statement') = 'none'
+    AND NOT current_setting('log_duration')::boolean
+    AND current_setting('log_min_duration_statement')::integer = -1
+    AND current_setting('log_min_duration_sample')::integer = -1
+    AND current_setting('log_transaction_sample_rate')::numeric = 0
+    AND current_setting('log_parameter_max_length')::integer = 0
+    AND current_setting('log_parameter_max_length_on_error')::integer = 0
+    AND current_setting('log_error_verbosity') = 'terse'
+    AND current_setting('log_min_error_statement') = 'panic';
 $$;
 
 -- Run as the capability definer, after taking relation locks through the

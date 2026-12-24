@@ -16,7 +16,8 @@ GRANT USAGE ON SCHEMA public, easywind_scope TO easywind_csv_period_definer;
 GRANT SELECT ON easywind_scope.capability TO easywind_csv_period_definer;
 GRANT EXECUTE ON FUNCTION easywind_scope.for_session(text),
   easywind_scope.allows(text,text,date),
-  easywind_scope.has_policy(regclass,name,"char",text,text) TO easywind_csv_period_definer;
+  easywind_scope.has_policy(regclass,name,"char",text,text),
+  easywind_scope.safe_write_logging() TO easywind_csv_period_definer;
 -- Native imports and approvals use stronger locks than SELECT/INSERT allow.
 -- PostgreSQL 16 lacks MAINTAIN. Do not substitute broader write grants.
 -- PostgreSQL 18 MAINTAIN provides those locks without UPDATE on transfers
@@ -68,15 +69,7 @@ DECLARE
 BEGIN
   -- Not a substitute for parameter binding and a caller-side log preflight:
   -- errors before this function runs are outside this exception boundary.
-  IF current_setting('log_statement') <> 'none'
-    OR current_setting('log_duration')::boolean
-    OR current_setting('log_min_duration_statement')::integer <> -1
-    OR current_setting('log_min_duration_sample')::integer <> -1
-    OR current_setting('log_transaction_sample_rate')::numeric <> 0
-    OR current_setting('log_parameter_max_length')::integer <> 0
-    OR current_setting('log_parameter_max_length_on_error')::integer <> 0
-    OR current_setting('log_error_verbosity') <> 'terse'
-    OR current_setting('log_min_error_statement') <> 'panic'
+  IF NOT easywind_scope.safe_write_logging()
   THEN RAISE EXCEPTION 'Candidate statement import unavailable' USING ERRCODE = '55000'; END IF;
 
   selected := easywind_scope.for_session('import');
