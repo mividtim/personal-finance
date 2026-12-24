@@ -4,6 +4,7 @@ node_modules/
 *.sqlite*
 *.sql
 !db/*.sql
+!migrations/fingerprint.sql
 *.csv
 *.xlsx
 *.pem

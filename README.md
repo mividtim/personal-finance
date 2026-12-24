@@ -75,6 +75,9 @@ Transfers are same-currency pairs. Checkpoints represent end-of-day balances.
 An invalidated checkpoint retains its value for review. Never use a flagged
 checkpoint as the starting point for a projection.
 
+See the [ordered PostgreSQL 18 migration runner](migrations/README.md) for
+release checks, synthetic verification and rollback boundaries.
+
 ### Scheduled checking entries (synthetic PostgreSQL domain)
 
 On a disposable PostgreSQL database, apply `db/001.sql` and then
