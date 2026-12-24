@@ -1,0 +1,72 @@
+name: Synthetic hosted release artifact
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+
+env:
+  EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      manifest_sha256: ${{ steps.seal.outputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.EXPECTED_HEAD }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Build once from the exact head without identities or provider credentials
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          mkdir -p "$RUNNER_TEMP/release-build-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/release-build-home" \
+            bash tests/install-release-config-tools.sh "$RUNNER_TEMP/release-tools"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/release-build-home" \
+            node hosted/build.mjs "$RUNNER_TEMP/release-tools/sops" "$RUNNER_TEMP/.vercel/output"
+      - name: Seal the Vercel Build Output API directory
+        id: seal
+        run: |
+          python3 scripts/release-artifact.py seal "$EXPECTED_HEAD" \
+            "$RUNNER_TEMP/.vercel/output" "$RUNNER_TEMP/release-artifact"
+          printf 'manifest_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release-artifact/manifest.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-hosted-output-${{ env.EXPECTED_HEAD }}
+          path: ${{ runner.temp }}/release-artifact/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.EXPECTED_HEAD }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: synthetic-hosted-output-${{ env.EXPECTED_HEAD }}
+          path: ${{ runner.temp }}/release-download
+      - name: Verify downloaded bytes and exercise packaged startup
+        env:
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-verify-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/release-verify-home" \
+            bash tests/install-release-config-tools.sh "$RUNNER_TEMP/release-tools"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/release-verify-home" TMPDIR="$RUNNER_TEMP" \
+            python3 scripts/release-artifact.py verify "$EXPECTED_HEAD" \
+            "$RUNNER_TEMP/release-download" "$MANIFEST_SHA256" "$RUNNER_TEMP/release-tools/age-keygen"
