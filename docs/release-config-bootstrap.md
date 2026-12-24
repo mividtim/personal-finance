@@ -32,7 +32,10 @@ reviewed activation. The choice of synthetic schema fields here is provisional.
   boundary. An independently protected expected database target must still
   be verified by release preflight. A connection URL and role recorded in a
   config cannot certify their own deployment target or database grants.
-- The schema accepts only synthetic `.invalid` endpoints and the synthetic
+- Favicon values can be root-relative icon URLs such as
+  `/icons/easy-wind-preview-v1.svg` or synthetic HTTPS URLs. The consumer
+  verifies whether a root-relative URL is bundled.
+- The database schema accepts only synthetic `.invalid` endpoints and the synthetic
   runtime role. The runtime package contains no migration material. A
   separately scoped one-off migration process must use its own recipient,
   identity and least-privilege migration database credential. Keep that

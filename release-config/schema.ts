@@ -39,9 +39,12 @@ export function validateReleaseConfig(value: unknown, expectedTarget: string): R
       !/^synthetic:[a-z][a-z0-9-]*$/.test(ownerSubject)) invalid();
 
   const { faviconUrl } = objectWithKeys(document.assets, ['faviconUrl']);
-  const favicon = syntheticUrl(faviconUrl, 'https:');
-  if (typeof faviconUrl !== 'string' || favicon.username || favicon.password ||
-      !/^\/[a-z0-9/-]+\.(?:ico|svg)$/.test(favicon.pathname)) invalid();
+  if (typeof faviconUrl !== 'string') invalid();
+  if (!/^\/icons\/[a-z0-9-]+\.(?:ico|svg)$/.test(faviconUrl)) {
+    const favicon = syntheticUrl(faviconUrl, 'https:');
+    if (favicon.username || favicon.password ||
+        !/^\/[a-z0-9/-]+\.(?:ico|svg)$/.test(favicon.pathname)) invalid();
+  }
 
   const { forecastRead } = objectWithKeys(document.features, ['forecastRead']);
   if (typeof forecastRead !== 'boolean') invalid();

@@ -217,6 +217,9 @@ test('verified SOPS and per-stage identities boot only validated in-memory confi
       { database: { connectionUrl: 'postgresql://finance_migration:synthetic@store.invalid/ledger' } },
       { auth: { mode: 'anonymous', ownerSubject: 'synthetic:owner' } },
       { assets: { faviconUrl: 'javascript:alert(1)' } },
+      { assets: { faviconUrl: '//assets.invalid/icons/icon.svg' } },
+      { assets: { faviconUrl: '/icons/../outside.svg' } },
+      { assets: { faviconUrl: '/icons/easy-wind-preview-v1.svg?cache=1' } },
       { features: { forecastRead: 'false' } },
       { migration: { role: 'finance_migration' } }
     ]) {
@@ -228,10 +231,18 @@ test('verified SOPS and per-stage identities boot only validated in-memory confi
 
   await t.test('reads the favicon field after changing it within the same stage', () => {
     const [item] = items;
-    const assets = { faviconUrl: 'https://assets.invalid/icons/fern.ico' };
     const path = join(stages, item.filename);
-    writeFileSync(path, encrypt({ ...item.document, assets }, item.key.recipient));
-    succeeds({ RELEASE_STAGE: item.stage, SOPS_AGE_KEY: item.key.identity }, { ...item.config, assets });
+    const env = { RELEASE_STAGE: item.stage, SOPS_AGE_KEY: item.key.identity };
+    for (const faviconUrl of [
+      'https://assets.invalid/icons/fern.ico',
+      '/icons/easy-wind-local-v1.svg',
+      '/icons/easy-wind-preview-v1.svg',
+      '/icons/easy-wind-production-v1.svg'
+    ]) {
+      const assets = { faviconUrl };
+      writeFileSync(path, encrypt({ ...item.document, assets }, item.key.recipient));
+      succeeds(env, { ...item.config, assets });
+    }
     writeFileSync(path, item.ciphertext);
   });
 
