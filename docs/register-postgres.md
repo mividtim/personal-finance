@@ -50,6 +50,25 @@ role in this database. Check extensions, triggers, connection proxies,
 collectors, and tracing for independent logging of values or credentials.
 The adapter returns fixed error messages and emits no database diagnostics.
 
+## Optional statement staging
+
+Create a separate adapter instance with the dedicated import login in the same
+database. The login needs database `CONNECT`, public schema `USAGE`, and
+`EXECUTE` on `public.candidate_stage_csv_period` from
+`db/optional/candidate-statement-import.sql`. Keep its grants disjoint from the
+register login. Use the same TLS and logging requirements for both logins.
+
+Call `stageStatementPeriod({batch, startDay, endDay, statedOpen, statedClose,
+normalizedRows})` after the caller authorizes the request. Dates use `YYYY-MM-DD`
+within 2034. Balances and row deltas are signed integer cents as decimal
+strings. Each normalized row is `[recordNumber, day, 'fictional-checking',
+description, delta]`. Send the whole batch, up to 400 rows and 256 KiB of
+serialized JSON. The operation binds all six arguments and calls the wrapper
+once in a bounded read-committed transaction. The wrapper enforces period,
+account, reconciliation and replay rules and applies the ledger changes atomically.
+The promise returns `accepted` or `replayed` after commit. If the commit outcome
+is uncertain, retry with the same batch key and unchanged normalized data.
+
 ## Disposable PostgreSQL 18 TLS rehearsal
 
 With Node 24, Docker and OpenSSL on Linux, run `npm ci --ignore-scripts` and
@@ -61,10 +80,11 @@ transaction pooling with a single backend, TLS on both legs and named
 prepared statements disabled. The test provisions all passwords and
 certificates locally for the fixture.
 
-The Register PostgreSQL TLS pull request workflow requires both modes. It
-checks out the exact PR head and records the PR base, merge base, actual head,
-runtime versions and sanitized rehearsal output in the run summary, log and
-transcript artifact. Set `REGISTER_TEST_REQUIRE_PGBOUNCER=1` to enforce pooling locally.
+The Register PostgreSQL TLS workflow requires both modes on matching pushes
+and pull requests. It checks out the exact event head and records the checked-out
+SHA, commit ancestry, runtime versions and sanitized rehearsal output in the
+run summary, log and transcript artifact. Set `REGISTER_TEST_REQUIRE_PGBOUNCER=1`
+to enforce pooling locally.
 
 `pg` is pinned to 8.23.1, published on 2026-09-30. The committed lockfile pins
 its dependency tree with registry integrity hashes. The rehearsal checks

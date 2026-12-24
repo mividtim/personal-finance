@@ -74,6 +74,9 @@ const lockEntry = `
   FOR UPDATE
 `
 const editEntry = 'SELECT public.edit_scheduled_entry($1, $2, $3::date, $4::bigint, $5, $6::bigint)'
+const stagePeriod = `
+  SELECT public.candidate_stage_csv_period($1, $2::date, $3::date, $4::numeric, $5::numeric, $6::jsonb) AS status
+`
 
 function settings(env) {
   const host = env.SCHEDULE_POSTGRES_HOST
@@ -128,6 +131,38 @@ function validEdit(data) {
     typeof data.delta === 'string' && /^-?\d{1,9}$/.test(data.delta)
 }
 
+function stagingParameters(data) {
+  if (!data || Object.keys(data).sort().join(',') !== 'batch,endDay,normalizedRows,startDay,statedClose,statedOpen') {
+    throw invalidRequest()
+  }
+  const {batch, startDay, endDay, statedOpen, statedClose, normalizedRows} = data
+  const cents = value => typeof value === 'string' && value.length <= 20 && /^(0|-?[1-9][0-9]{0,18})$/.test(value)
+  if (typeof batch !== 'string' || batch.length > 64 || !/^[a-z0-9][a-z0-9_-]*$/.test(batch) ||
+      !validDay(startDay, yearStart) || !validDay(endDay, yearStart) ||
+      !cents(statedOpen) || !cents(statedClose) ||
+      !Array.isArray(normalizedRows) || normalizedRows.length < 1 || normalizedRows.length > 400) {
+    throw invalidRequest()
+  }
+
+  // Copy only bounded primitive values into the JSONB parameter. SQL owns
+  // reconciliation, period and replay rules, and the transaction's writes.
+  const rows = []
+  for (const row of normalizedRows) {
+    if (!Array.isArray(row) || row.length !== 5) throw invalidRequest()
+    const [record, day, rowAccount, description, delta] = row
+    if (!Number.isInteger(record) || record < 2 || record > 2147483647 ||
+        !validDay(day, yearStart) || rowAccount !== account ||
+        typeof description !== 'string' || description.length > 1024 ||
+        description.includes('\0') || !description.isWellFormed() || !cents(delta)) {
+      throw invalidRequest()
+    }
+    rows.push([record, day, rowAccount, description, delta])
+  }
+  const json = JSON.stringify(rows)
+  if (Buffer.byteLength(json) > 262144) throw invalidRequest()
+  return [batch, startDay, endDay, statedOpen, statedClose, json]
+}
+
 export function createRegisterPostgres(env = process.env) {
   const config = settings(env)
   const pool = new pg.Pool(config)
@@ -176,6 +211,15 @@ export function createRegisterPostgres(env = process.env) {
         const match = await client.query(lockEntry, [account, id, yearStart, yearEnd])
         if (match.rowCount !== 1) throw unavailable()
         await client.query(editEntry, [account, id, date, position, description, delta])
+      })
+    },
+    async stageStatementPeriod(data) {
+      const parameters = stagingParameters(data)
+      return transaction('BEGIN ISOLATION LEVEL READ COMMITTED', async client => {
+        const result = await client.query(stagePeriod, parameters)
+        const status = result.rows[0]?.status
+        if (result.rowCount !== 1 || (status !== 'accepted' && status !== 'replayed')) throw unavailable()
+        return status
       })
     },
     close() {
