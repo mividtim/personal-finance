@@ -259,8 +259,8 @@ try {
       '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64')],
   })
   const page = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
-  stage = 'Chromium native favicon through packaged HTTPS entry'
-  const nativeIcon = once(app.stdout, 'data', {signal: AbortSignal.timeout(12_000)}).catch(() => [])
+  stage = 'Chromium decodes the linked favicon through packaged HTTPS entry'
+  const svgServed = once(app.stdout, 'data', {signal: AbortSignal.timeout(12_000)}).catch(() => [])
   {
     const navigation = await page.goto(origin + '/?statement=2034-01-15')
     assert.equal(navigation.status(), 200)
@@ -272,7 +272,7 @@ try {
       image.src = document.querySelector('link[rel=icon]').href
       await image.decode()
     })
-    const [served] = await nativeIcon
+    const [served] = await svgServed
     assert.ok(served?.toString().includes('svg served'))
   }
   const svg = await call(icon)
@@ -289,17 +289,33 @@ try {
   assert.equal((await saved).status(), 200)
   await page.getByRole('button', {name: 'Edit ' + secretMemo}).waitFor()
   await page.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending -$1.10 ·'))
-  pass('Chromium ' + browser.version() + ' loads the native SVG, saves -102 cents and projects -110 cents')
+  pass('Chromium ' + browser.version() + ' decodes the linked SVG, saves -102 cents and projects -110 cents')
+  await page.close()
+
+  stage = 'read saved edit and projection after restart before any replay'
+  await stop()
+  await checkBoot(stageFile, identity)
+  const persisted = await call('/scheduled')
+  assert.equal(persisted.status, 200)
+  const persistedRows = JSON.parse(persisted.body)
+  assert.equal(persistedRows.length, state.entries.length)
+  const editedRows = persistedRows.filter(row => row.id === 'edit-me')
+  assert.equal(editedRows.length, 1)
+  assert.equal(editedRows[0].delta, '-102')
+  assert.equal(editedRows[0].description, secretMemo)
+  const restartedPage = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
+  assert.equal((await restartedPage.goto(origin + '/?statement=2034-01-15')).status(), 200)
+  await restartedPage.getByRole('button', {name: 'Edit ' + secretMemo}).waitFor()
+  await restartedPage.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending -$1.10 ·'))
+  pass('Before replay, a fresh process serves the saved -102 cents with unchanged row count and Chromium projects -110 cents')
   await browser.close()
   browser = undefined
 
-  stage = 'request teardown, restart and repeat edit'
-  await stop()
-  await checkBoot(stageFile, identity)
+  stage = 'repeat edit and verify request teardown'
   assert.equal((await call('/scheduled', write)).status, 200)
-  const edited = JSON.parse((await call('/scheduled')).body)
-  assert.equal(edited.find(row => row.id === 'edit-me').delta, '-102')
-  assert.equal(edited.filter(row => row.id === 'edit-me').length, 1)
+  const replayed = await call('/scheduled')
+  assert.equal(replayed.status, 200)
+  assert.deepEqual(JSON.parse(replayed.body), persistedRows)
   assert.equal(admin("SELECT delta FROM scheduled_entries WHERE id = 'other-only';"), '-999999')
   assert.equal(admin(`SELECT count(*) FROM pg_stat_activity WHERE usename IN ('${reader}','${editor}');`), '0')
   const forbiddenBytes = [readPassword, editPassword, adminPassword, identity, owner, secretMemo]
@@ -313,7 +329,7 @@ try {
       assert.ok(forbiddenBytes.every(value => !bytes.includes(value)))
     }
   }
-  pass('Fresh process observes the edit, identical PUT leaves one row, connections close, canaries absent')
+  pass('Identical PUT leaves exactly one edited row and all rows unchanged, connections close, canaries absent')
 } catch (error) {
   process.stderr.write('FAIL ' + stage + ' (' + (error.code ?? error.name) + ')\n')
   process.exitCode = 1
