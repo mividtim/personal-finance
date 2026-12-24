@@ -192,8 +192,8 @@ The private `easywind_scope.managed_install_receipt`, owned by `finance_migrator
 records the pinned optional manifest, original core fingerprint and final
 public and scoped catalog fingerprints. A same-input repeat before
 provisioning verifies the receipt and exits without writing it. Existing
-roles, untracked schema, unexpected memberships or ACLs, nonempty core tables
-or mismatched receipts require investigation. The core ledger and its drift
+roles, untracked schema, forced RLS, unexpected memberships or ACLs, nonempty
+core tables or mismatched receipts require investigation. The core ledger and its drift
 guard retain their existing contract. Runtime provisioning and the first
 opening are separate. PER-138 covers repeat releases after provisioning.
 
@@ -210,8 +210,9 @@ disposable provider environment before considering use. Confirm that SQL
 provisioning can supply an isolated operator and restricted core owner, that
 the core owner can administer `public` and alter the existing routines, and
 that the provider permits the exact temporary role membership, schema grant,
-owner transfer and matching revocations. Check the grantor and options of
-the automatic memberships and check for provider ACLs, default ACLs and event
+owner transfer and matching revocations. Check that the automatic memberships
+have the expected options and the bootstrap grantor (OID 10 in PostgreSQL 18).
+Check for provider ACLs, default ACLs and event
 triggers that cause the bootstrap to refuse. Confirm direct endpoint TLS and
 the separate caller-side logging preflight for write wrappers.
 

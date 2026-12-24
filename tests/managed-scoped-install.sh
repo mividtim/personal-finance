@@ -111,7 +111,9 @@ sql -c 'DROP SCHEMA easywind_scope; CREATE ROLE easywind_opening_definer'
 refused 'unsafe preexisting scoped state'
 sql -c 'DROP ROLE easywind_opening_definer; GRANT USAGE ON SCHEMA public TO easywind_scoped_operator'
 refused 'unsafe preexisting scoped state'
-sql -c "REVOKE USAGE ON SCHEMA public FROM easywind_scoped_operator; INSERT INTO public.accounts VALUES ('fixture', 'USD')"
+sql -c 'REVOKE USAGE ON SCHEMA public FROM easywind_scoped_operator; ALTER TABLE public.checkpoints FORCE ROW LEVEL SECURITY'
+refused 'managed scoped forced RLS refused'
+sql -c "ALTER TABLE public.checkpoints NO FORCE ROW LEVEL SECURITY; INSERT INTO public.accounts VALUES ('fixture', 'USD')"
 refused 'scoped install requires empty core data'
 sql -c "DELETE FROM public.accounts WHERE id = 'fixture'"
 assert_clean

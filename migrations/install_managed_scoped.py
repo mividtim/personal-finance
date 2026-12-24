@@ -199,6 +199,14 @@ def install(conn, core, bodies):
         ledger = core_history(conn, core)
         if scope is None:
             fresh_core(conn, ledger)
+        # A forced policy could conceal rows from the non-superuser core owner.
+        # Refuse even a latent FORCE flag before the baseline enables RLS.
+        require(conn.execute("""
+            SELECT NOT EXISTS (
+                SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace
+                  AND relforcerowsecurity
+            )
+        """).fetchone()[0], "managed scoped forced RLS refused")
         require_empty(conn)
 
         if scope is not None:
