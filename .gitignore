@@ -8,6 +8,7 @@ __pycache__/
 !migrations/fingerprint.sql
 !migrations/scoped-baseline.sql
 !migrations/scoped-state.sql
+!migrations/managed-release-catalog.sql
 *.csv
 *.xlsx
 *.pem
