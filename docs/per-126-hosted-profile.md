@@ -35,9 +35,11 @@ The register reader requires the scoped SELECT policy
 `easywind_scope.allows('register-read', account, effective)`, plus access to
 the existing scheduled-entry reader. The other capabilities use the existing
 schedule, forecast and statement SQL wrappers. The synthetic test shows the
-explicit DBA setup for those roles. The source delta targets a freshly
-composed installation. Applying the changes to a previously installed
-optional scope schema requires a separately reviewed migration.
+explicit DBA setup for those roles. For the disposable PostgreSQL 18 release rehearsal, apply the
+[optional scoped installer](../migrations/README.md#optional-scoped-capability-installation-on-disposable-postgresql-18)
+after core 001–009 and before provisioning these logins or starting the
+profile. Applying changes to an existing optional scope schema requires a
+separately reviewed migration.
 
 The API emits the version 1 public scope from PER-133, including the separate
 register, edit, forecast and import limits. `GET /register-profile` returns

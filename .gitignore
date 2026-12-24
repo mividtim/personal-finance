@@ -1,10 +1,13 @@
 node_modules/
+__pycache__/
 .env*
 *.db*
 *.sqlite*
 *.sql
 !db/*.sql
 !migrations/fingerprint.sql
+!migrations/scoped-baseline.sql
+!migrations/scoped-state.sql
 *.csv
 *.xlsx
 *.pem

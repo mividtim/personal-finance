@@ -79,3 +79,66 @@ deploy compatible readers/writers, backfill separately, and contract only
 after retiring old versions and their rollback window. Roll back app code
 only while compatible. Repair schema forward with reviewed SQL or use a
 separately rehearsed restore when data recovery is necessary.
+
+## Optional scoped capability installation on disposable PostgreSQL 18
+
+The core apply remains `python migrations/run.py` with versions 001–009.
+After that succeeds and before any account provisioning or scoped startup,
+`python migrations/install_scoped.py` applies the optional prerequisite.
+Only use a fresh, dedicated disposable cluster. Reproduce the full sequence
+with `bash tests/scoped-install.sh` using the same Python dependencies above.
+
+This command accepts a direct 127.0.0.1 TCP connection with verify-full TLS.
+Provide `SCOPED_PORT`, `SCOPED_DATABASE` (prefixed by
+`easywind_capability_`), `SCOPED_USER`, `SCOPED_PASSWORD`, `SCOPED_CA`, and
+an independently specified `SCOPED_EXPECTED_TARGET` of the form
+`user@127.0.0.1:port/database`. Use a dedicated database with no application
+clients or other DDL writers during install. The fixture uses PostgreSQL
+18.6, an ephemeral TLS certificate and independent generated passwords.
+The command checks the authenticated session, PostgreSQL major version,
+TLS, and primary status.
+
+The initial database owner and owner of the core objects is
+`finance_migrator`, the restricted core login. The optional installer is
+a separate PostgreSQL superuser session. It must be able to alter core tables
+and ACLs, create roles, and transfer wrapper ownership to four dedicated
+NOLOGIN definers without making them members of a login or granting them
+CREATE on the public schema. The import ACL assertion checks the owner of
+`public.accounts` as the expected owner of the existing native import and
+approval functions. Those functions stay with their core owner when the DBA
+installs the optional wrapper.
+
+The managed Neon role `neon_superuser` lacks true PostgreSQL superuser
+status and lacks arbitrary ownership transfer by default. This installer
+requires `rolsuper` and has a loopback-only target contract. A live
+managed installation needs a separately reviewed privilege design and
+provider-specific verification.
+See [Neon Postgres compatibility](https://neon.com/docs/reference/compatibility)
+and [ownership transfer in Neon](https://neon.com/docs/import/migrate-from-postgres#database-object-ownership-considerations).
+
+The ordered, checksum-pinned `scoped.sha256` list installs the private public
+schema ACLs and seven RLS switches, then the scope registry, schedule editor,
+forecast reader, statement importer and first-opening wrapper. The installer
+pins the manifest itself, verifies exact file bytes, and ignores files outside
+the list. The read-side policy uses an operator-provisioned register-read login
+and is deferred with the other runtime grants. Each of register read, edit,
+forecast, import and opening requires its own restricted login, matching
+`easywind_scope.capability` row and explicit grants or policy as applicable.
+The installer creates no runtime logins, account-specific grants, capability
+rows, accounts or checkpoints. First opening remains PER-128.
+
+The core advisory lock serializes both runners. The entire optional sequence
+and private receipt commit in one transaction. A repeat before provisioning
+checks the manifest, core ledger anchor, structural and access-control
+fingerprints, and empty data, then leaves the receipt tuple untouched. An
+untracked scoped schema, existing definer roles, unexpected ACLs, policies,
+active event triggers, populated core tables or mismatched receipt requires
+investigation. The receipt fingerprints the local catalog and is intended
+for that concrete pre-provisioning database. It does not attest to a privileged
+owner or a restore. Do not edit a receipt to clear an error. A failed install
+rolls back the optional batch and leaves the original core ledger intact.
+
+Installing optional RLS and wrappers deliberately changes public definitions.
+The unmodified core-only runner thereafter refuses that database as schema
+drift. A future core migration on an already scoped database needs a reviewed
+compatibility plan. Finish the core-only sequence before invoking this command.
