@@ -1,3 +1,8 @@
+const scopedUi = globalThis.scopedRegisterUi
+const uiScope = scopedUi?.scope
+const fixtureAccount = document.documentElement.dataset.fixtureScope
+const registerAvailable = !!uiScope || !!fixtureAccount
+
 const form = document.querySelector('#entry')
 const editOnly = form.hasAttribute('data-edit-only')
 const save = document.querySelector('#save')
@@ -62,7 +67,15 @@ const purchaseForm = purchasePanel?.querySelector('form')
 const purchaseFields = purchaseForm?.querySelector('fieldset')
 const purchaseOutput = purchasePanel?.querySelector('output')
 const purchaseResults = purchasePanel?.querySelector('table')
-const defaultReserve = BigInt(purchasePanel?.dataset.reserve ?? '50000')
+const defaultReserve = registerAvailable ? BigInt(uiScope?.reserveCents ?? purchasePanel?.dataset.reserve ?? '50000') : null
+if (uiScope) {
+  document.querySelector('h1').textContent = uiScope.displayLabel
+  document.querySelector('#default-horizon').textContent = 'USD · Reserve ' + formatExactUsdCents(defaultReserve)
+  if (uiScope.edit) {
+    form.elements.date.min = uiScope.edit.firstDay
+    form.elements.date.max = uiScope.edit.lastDay
+  }
+}
 let purchaseGeneration = 0
 function clearPurchaseResults() {
   if (!purchasePanel) return
@@ -132,7 +145,10 @@ async function refreshSavedCloses() {
   try {
     const response = await fetch('/saved-statement-closes')
     if (!response.ok) throw new Error()
-    const closes = await response.json()
+    const closes = scopedUi ? await scopedUi.read(response) : await response.json()
+    if (scopedUi && (!Array.isArray(closes) || !closes.every(close => close &&
+        scopedUi.cents(close.balance) && scopedUi.forecastRange(uiScope, close.date,
+          nextCalendarDay(close.date))))) throw new Error('Saved statement closes unavailable.')
     for (const {date, balance} of closes) {
       savedCloseChoice.add(new Option(date + ' · ' + formatExactUsdCents(BigInt(balance)), date))
     }
@@ -147,6 +163,34 @@ let params = new URL(location.href).searchParams
 let selected = params.get('statement') ?? ''
 const hasRange = () => params.has('end')
 const signedRangeRequested = () => signedRange && params.size > 0
+const nextCalendarDay = date => {
+  const time = Date.parse(date)
+  return Number.isFinite(time) ? new Date(time + 86400000).toISOString().slice(0,10) : ''
+}
+
+function eligibleScopedEdit(date) {
+  return !!uiScope.edit && scopedUi.inBounds(date, uiScope.edit.firstDay, uiScope.edit.lastDay)
+}
+
+function scopedState(state, ranged) {
+  const first = ranged ? nextCalendarDay(selected) : uiScope.register.firstDay
+  const last = ranged ? params.get('end') : uiScope.register.lastDay
+  const effectDay = value => scopedUi.inBounds(value, first, last)
+  const validClose = close => close && close.date === selected &&
+    (close.balance === null || scopedUi.cents(close.balance))
+  if (!state || !Array.isArray(state.entries) || !Array.isArray(state.closes) || !Array.isArray(state.checks) ||
+      typeof state.needsReview !== 'boolean' ||
+      !state.entries.every(entry => entry && effectDay(entry.date) && scopedUi.cents(entry.delta) &&
+        scopedUi.cents(entry.position) && typeof entry.id === 'string' && typeof entry.description === 'string') ||
+      !state.checks.every(check => check && (check.date === null || effectDay(check.date)) &&
+        (check.delta === null || scopedUi.cents(check.delta))) ||
+      state.worksheet !== undefined || state.monthly !== undefined || state.cardPayoff !== undefined ||
+      (ranged ? state.range?.statement !== selected || state.range?.end !== last ||
+        state.closes.length > 1 || !state.closes.every(validClose) : state.range !== undefined || state.closes.length > 0)) {
+    throw new Error('Register response outside the account scope.')
+  }
+  return state
+}
 rangeForm?.addEventListener('input', () => {
   if (signedRangeRequested()) clearForecast('Apply the date range to check the forecast.')
 })
@@ -155,6 +199,7 @@ if (rangeForm && hasRange()) {
   rangeForm.elements.end.value = params.get('end')
 }
 const lockOpening = locked => {
+  locked = locked || !!scopedEditRetry
   openingChoice.disabled = applyOpening.disabled = locked
   if (payoffOptIn) payoffOptIn.disabled = locked
   if (rangeForm) for (const control of rangeForm.elements) {
@@ -192,6 +237,7 @@ if (rangeForm) rangeForm.onsubmit = event => {
   applyForecast(new URLSearchParams({statement:selected, end:rangeForm.elements.end.value}))
 }
 function applyForecast(next) {
+  if (scopedEditRetry) return
   params = next
   const url = new URL(location.href)
   url.search = params
@@ -200,7 +246,8 @@ function applyForecast(next) {
 }
 let editing = null
 let changingRehearsal = false
-const pendingKey = 'scheduled-create:fictional-checking'
+const pendingKey = 'scheduled-create:' + fixtureAccount
+let scopedEditRetry = null
 let pending = null
 const fields = Array.from(form.querySelectorAll('input'))
 function lockPending() {
@@ -211,7 +258,7 @@ function lockPending() {
   }
 }
 try {
-  pending = editOnly ? null : JSON.parse(sessionStorage.getItem(pendingKey))
+  pending = editOnly || !fixtureAccount ? null : JSON.parse(sessionStorage.getItem(pendingKey))
   if (pending) {
     for (const name of ['date', 'position', 'description']) form.elements[name].value = pending[name]
     form.elements.amount.value = formatExactUsdCents(pending.delta).replace(/[$,]/g, '')
@@ -227,7 +274,7 @@ function reset() {
   cancel.hidden = true
   save.textContent = 'Save new entry'
 }
-cancel.onclick = () => { reset(); statusLine.textContent = '' }
+cancel.onclick = () => { if (!scopedEditRetry) { reset(); statusLine.textContent = '' } }
 
 async function refresh(compare = false, purchaseOptions = null) {
   clearPurchaseTiming()
@@ -239,7 +286,9 @@ async function refresh(compare = false, purchaseOptions = null) {
   // Clear verified figures before attempting to revalidate the database snapshot.
   if (selected || hasRange()) clearForecast('Checking statement close…')
   const readOnly = signedRangeRequested()
-  const forecastReserve = readOnly ? 100000n : defaultReserve
+  const forecastReserve = uiScope || !readOnly ? defaultReserve : 100000n
+  const editable = !readOnly && (!uiScope || !!uiScope.edit)
+  if (uiScope) table.replaceChildren()
   if (readOnly) form.hidden = true
   const recheckPurchase = purchaseGeneration
   let purchaseApplicable = false
@@ -251,6 +300,11 @@ async function refresh(compare = false, purchaseOptions = null) {
     if (!signedRange) query.delete('cardPayoff') // URL alone never opts in.
     if (requestedPayoff) query.set('cardPayoff', '1')
     if (compare) query.set('worksheet', 'auto')
+    if (uiScope && params.size && (params.size !== 2 || !readOnly ||
+        !scopedUi.forecastRange(uiScope, selected, query.get('end')))) {
+      clearForecast('Approved forecast range unavailable. Choose a saved close and an eligible end date. No forecast shown.')
+      return
+    }
     const response = await fetch('/register-state?' + query)
     if ((hasRange() || readOnly) && response.status === 400) {
       clearForecast(readOnly ? 'Approved forecast range unavailable. Choose a saved close and an eligible end date. No forecast shown.' :
@@ -259,16 +313,17 @@ async function refresh(compare = false, purchaseOptions = null) {
       return
     }
     if (!response.ok) throw new Error('Read failed')
-    const {entries, closes, checks, needsReview, worksheet, monthly, cardPayoff} = await response.json()
-    openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
+    const {entries, closes, checks, needsReview, worksheet, monthly, cardPayoff} = scopedUi ?
+      scopedState(await scopedUi.read(response), readOnly) : await response.json()
+    openingChoice.replaceChildren(...(uiScope ? [] : [new Option('Fictional sample balance ($1,000.00)', '')]))
     for (const close of closes) {
       openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
     }
     const checkpoint = closes.find(close => close.date === selected)
     if (selected && !checkpoint) openingChoice.add(new Option('Unavailable statement close', selected))
     openingChoice.value = selected
-    const valid = !selected || (checkpoint && checkpoint.balance !== null)
-    const opening = !selected ? 100000n : valid ? BigInt(checkpoint.balance) : null
+    const valid = selected ? checkpoint && checkpoint.balance !== null : !uiScope
+    const opening = valid ? (selected ? BigInt(checkpoint.balance) : 100000n) : null
     const tracked = new Map(checks.filter(check => check.id !== null).map(check => [check.id, check]))
     const review = needsReview || checks.some(check => ['unresolved-posting', 'assumption-needs-review'].includes(check.state))
     const descriptions = new Map(entries.map(entry => [entry.id, entry.description]))
@@ -284,7 +339,7 @@ async function refresh(compare = false, purchaseOptions = null) {
       const assumed = check.assumed ?? (check.state === 'outstanding' ? check.date : null)
       const posted = check.posted ?? (check.state === 'posted' ? check.date : null)
       item.textContent = [
-        check.id === null ? (check.source ? 'Ledger posting ' + check.source : 'Unmatched posting') :
+        check.id === null ? (!uiScope && check.source ? 'Ledger posting ' + check.source : 'Unmatched posting') :
           descriptions.get(check.id) ?? check.id,
         checkLabels[check.state],
         assumed && 'Estimated clearing ' + assumed,
@@ -352,7 +407,7 @@ async function refresh(compare = false, purchaseOptions = null) {
         } else action.textContent = 'Read only'
         return row
       }
-      if (readOnly) {
+      if (!editable || (uiScope && !eligibleScopedEdit(entry.date))) {
         row.insertCell().textContent = 'Read only'
         return row
       }
@@ -360,7 +415,7 @@ async function refresh(compare = false, purchaseOptions = null) {
       edit.textContent = 'Edit'
       edit.setAttribute('aria-label', 'Edit ' + entry.description)
       edit.onclick = () => {
-        if (save.disabled || pending || changingRehearsal) return
+        if (save.disabled || pending || scopedEditRetry || changingRehearsal) return
         editing = entry.id
         form.elements.date.value = entry.date
         form.elements.position.value = entry.position
@@ -422,8 +477,9 @@ async function refresh(compare = false, purchaseOptions = null) {
       return row
     })
     table.replaceChildren(...rows)
+    if (uiScope) statusLine.textContent = rows.length ? '' : 'No scheduled entries in this range.'
     if (!valid) {
-      clearForecast(checkpoint ? 'Statement close needs review. No forecast shown.' :
+      clearForecast(uiScope && !selected ? 'No approved opening selected. No forecast shown.' : checkpoint ? 'Statement close needs review. No forecast shown.' :
         'Statement close unavailable for this checking account. No forecast shown.')
     } else {
       const nextDay = selected ? new Date(Date.parse(selected) + 86400000).toISOString().slice(0,10) : ''
@@ -466,10 +522,15 @@ async function refresh(compare = false, purchaseOptions = null) {
         purchaseOutput.textContent = 'A usable approved close and forecast are required. No comparison shown.'
       }
     }
-    document.querySelector('#default-horizon').textContent = (hasRange() ? 'Custom forecast range' : '2034 forecast') +
+    if (!uiScope) document.querySelector('#default-horizon').textContent = (hasRange() ? 'Custom forecast range' : '2034 forecast') +
       ' · Reserve ' + formatExactUsdCents(forecastReserve)
-    save.disabled = readOnly
+    save.disabled = !editable
     return entries
+  } catch (error) {
+    if (!uiScope) throw error
+    table.replaceChildren()
+    statusLine.textContent = ''
+    clearForecast('Register unavailable for this account scope.')
   } finally {
     await refreshSavedCloses()
     lockOpening(false)
@@ -626,15 +687,19 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
 
 form.onsubmit = async event => {
   event.preventDefault()
-  if (signedRangeRequested()) return
+  if (!registerAvailable || signedRangeRequested()) return
   if (save.disabled || changingRehearsal || (editOnly && !editing)) return
-  let data = pending
+  let data = pending ?? scopedEditRetry
   if (!data) {
     data = Object.fromEntries(new FormData(form))
     const [whole, fraction = ''] = data.amount.replace(/^-/, '').split('.')
     data.delta = ((data.amount.startsWith('-') ? -1n : 1n) *
       (BigInt(whole) * 100n + BigInt(fraction.padEnd(2,'0')))).toString()
     delete data.amount
+    if (uiScope && (!eligibleScopedEdit(data.date) || !scopedUi.cents(data.delta))) {
+      statusLine.textContent = 'Enter an eligible date and exact amount.'
+      return
+    }
     if (editing) data.id = editing
     else {
       try {
@@ -648,13 +713,18 @@ form.onsubmit = async event => {
       lockPending()
     }
   }
+  if (uiScope) {
+    scopedEditRetry = data
+    for (const field of fields) field.disabled = true
+  }
   save.disabled = cancel.disabled = true
   lockOpening(true)
   statusLine.textContent = 'Saving…'
   if (selected) clearForecast('Checking statement close after save…')
   try {
-    const response = await fetch('/scheduled', {method: editing ? 'PUT' : 'POST',
-      headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)})
+    const response = uiScope ? await scopedUi.write('/scheduled', 'PUT', data) :
+      await fetch('/scheduled', {method: editing ? 'PUT' : 'POST',
+        headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)})
     if (pending && response.status === 400 &&
         (await response.json()).error === 'Invalid scheduled entry.') {
       sessionStorage.removeItem(pendingKey)
@@ -679,6 +749,19 @@ form.onsubmit = async event => {
       if (selected) clearForecast('Apply opening to recheck the statement close.')
       return
     }
+    if (uiScope) {
+      const receipt = await scopedUi.read(response)
+      if (response.ok && receipt?.saved !== true) throw new Error('Unconfirmed receipt')
+      if (!response.ok && ![400, 409, 422].includes(response.status)) throw new Error('Save failed')
+      scopedEditRetry = null
+      for (const field of fields) field.disabled = false
+      if (!response.ok) {
+        statusLine.textContent = 'Entry was refused. Check the date, description, amount, and order.'
+        save.disabled = cancel.disabled = false
+        lockOpening(false)
+        return
+      }
+    }
     if (!response.ok) throw new Error('Save failed')
     if (pending) {
       const {entry} = await response.json()
@@ -690,6 +773,12 @@ form.onsubmit = async event => {
       lockPending()
     }
   } catch {
+    if (scopedEditRetry) {
+      save.textContent = 'Retry same save'
+      statusLine.textContent = 'Save could not be confirmed. Retry the same entry.'
+      save.disabled = false
+      return
+    }
     if (pending) lockPending()
     else statusLine.textContent = 'Save not confirmed. Showing the last loaded entries; reopen the register to check.'
     save.disabled = cancel.disabled = false
@@ -709,7 +798,7 @@ form.onsubmit = async event => {
     cancel.disabled = false
   }
 }
-refresh().catch(() => clearForecast('Could not load the register. Apply opening again to retry.'))
+if (registerAvailable) refresh().catch(() => clearForecast('Could not load the register. Apply opening again to retry.'))
 
 async function reviewPostedMatch(id, button) {
   if (save.disabled || pending || editing || changingRehearsal) return
@@ -780,7 +869,7 @@ async function reviewPostedMatch(id, button) {
 
 const monthlyForm = document.querySelector('#monthly-create')
 if (monthlyForm) {
-  const monthlyKey = 'monthly-create:fictional-checking'
+  const monthlyKey = 'monthly-create:' + fixtureAccount
   const inputs = monthlyForm.querySelector('fieldset')
   const button = monthlyForm.querySelector('[data-monthly-save]')
   const message = monthlyForm.querySelector('[role="status"]')
