@@ -13,7 +13,9 @@ GRANT UPDATE (effective, position, description, delta) ON scheduled_entries TO p
 ALTER TABLE scheduled_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE checkpoints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE statement_close_provenance ENABLE ROW LEVEL SECURITY;
-CREATE POLICY fixture_schedule ON scheduled_entries TO postgres USING (account = 'fictional-checking');
+CREATE POLICY fixture_schedule ON scheduled_entries TO postgres
+  USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31')
+  WITH CHECK (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');
 CREATE POLICY fixture_checkpoint ON checkpoints FOR SELECT TO postgres USING (account = 'fictional-checking');
 CREATE POLICY fixture_close ON statement_close_provenance FOR SELECT TO postgres USING (account = 'fictional-checking');
 -- Expose only the exact cutoff read used by the fixture app; keep all check

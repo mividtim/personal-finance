@@ -1,0 +1,29 @@
+{
+	"schemaVersion": "ENC[AES256_GCM,data:Fw==,iv:fIp4rx1h3N43FvlJtlLHhJxjilvh8syPiojajuLDU0E=,tag:TH9vJX3+gLQ3TQLoD+uEAQ==,type:float]",
+	"target": "ENC[AES256_GCM,data:VncxOzXwNVH4VcTtknza,iv:09guYszxOARf0kFJ8UPf6I3TEcgmtN1OZRVFUu+CLM8=,tag:wYtoVy8Xxoq43FHnjpIn9Q==,type:str]",
+	"database": {
+		"connectionUrl": "ENC[AES256_GCM,data:7ZKGsWSiLLAB6EnXGfcJZ7E/X0Zf1GK2uQB6b5Ook6q5o7TSO1CDLrmQfCANPGO9/X09s5H9y2Xs4MPD11HAW6/QJWwiOQfRUNVTZwYjng==,iv:ipZ4IUbOpLGlTMCbG5Q4+LUny46SFSE8f7Vw5Q9qVBM=,tag:wL9RNWzKlT0j3izeZ1mcaA==,type:str]"
+	},
+	"auth": {
+		"mode": "ENC[AES256_GCM,data:F3LdCLAMDllLKy/j,iv:cAzXpigtKO2qUYcPCeT2LOlzTQ5A4kcJBD7SwNdim1A=,tag:3NxmaVOUXAylSzRp4awLvw==,type:str]",
+		"ownerSubject": "ENC[AES256_GCM,data:s8JD1HWac8FlLZEkaRmZ+dA+9JRm,iv:WNl/7KzkhD1p5IqsHATtnhxUQanTUvB9w5UnKa25Gu0=,tag:Pe8UA/whO1NSaUGCubAkng==,type:str]"
+	},
+	"assets": {
+		"faviconUrl": "ENC[AES256_GCM,data:DY4p/BFTudMD5RJfBOpiKmBtSWP7irXPPXHVTfMhDMPvR9QiFg4=,iv:dyPjnk6pjXhfQs1mSBcS67k77EZ74gYgMV37sFyWrxs=,tag:ncfm98OpzOhJjl7U28KRmQ==,type:str]"
+	},
+	"features": {
+		"forecastRead": "ENC[AES256_GCM,data:IT5MSQ==,iv:PAASDeRCoDHxbag69S8w/nlGixFhnsfcALdkouMwjaQ=,tag:hcLqAVdf+9zIfT+yWBoxQA==,type:bool]"
+	},
+	"sops": {
+		"age": [
+			{
+				"recipient": "age1tlyc4qtkq7g4uc0m0vnlfkqgjku80wwlmy2d3qe6x6g4lyny9apsre5gd7",
+				"enc": "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAyMVNvS1k5cjZkL0ltSGZO\nZjhjTTdKOWo0MUxna3d5ZXd3YnF0azVVOEJFCkVvbjlKb1E1SnN0TlhCUm1hdE1G\nTllJa1JtcEpvb0NybldQaVp6UkFBZ0kKLS0tIHBDZUdabDk4WHF0VlpNV0QwRUZS\nVktVRFpEdVBRWGJlTXJ4eDhwVXRZNnMKnSm9syrWp09FRPqv9hMAXIHBawI5MY6y\niY11f94Iw4pljmOHcqE6WjJMA3ljjmX4+RqnN5U/cHjv38pvV5SzGQ==\n-----END AGE ENCRYPTED FILE-----\n"
+			}
+		],
+		"lastmodified": "2026-12-23T14:56:07Z",
+		"mac": "ENC[AES256_GCM,data:B5G7pwYNuoONB4c3t/Dv6uvc92qVsv5dJH+3znGyOpTSmZfwhG99BFMoix9EPIT3JvdKfhLMYl92LGF37cRxT4z5o8OcW2S5rKLmPtVi51BT0ZN0cvvMa7zlm+ju67vGbmMNs8WEVsG4UL/wZbcmPodEx64Go3R2lrW9g6CdMk0=,iv:3lCWUPYL8FlUhegbuunf6914HnvCRAQ1wCC9IdHjod4=,tag:WzDb+l9d1F92hfHkVw18KA==,type:str]",
+		"unencrypted_suffix": "_unencrypted",
+		"version": "3.12.2"
+	}
+}

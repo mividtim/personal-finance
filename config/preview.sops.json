@@ -1,0 +1,29 @@
+{
+	"schemaVersion": "ENC[AES256_GCM,data:qQ==,iv:96ARvHYGUQYcPq8MDKMAmT3ojwM0YelCyK/2HNfzzko=,tag:HOAd+B9joNdcP5ZaowBmoQ==,type:float]",
+	"target": "ENC[AES256_GCM,data:w3Mhlq0qhvr/wEL8H3gvwVo=,iv:IFVng1KmkHkHFU2YeyGnDrQPN/Zl0SiPPPEYpTGklBo=,tag:cQlSTMKp0q2PmytT3hnvWA==,type:str]",
+	"database": {
+		"connectionUrl": "ENC[AES256_GCM,data:phjCM14TO8E6Df0gQQMxlwi+8bj31GT93Shkw5f+qqj0rmEUnc024RBoPLZj++HfTRTgqPtdzv9pALyZ7BuEuVEZPA8QqdrqLBXlrLTc0g==,iv:5yyeripVuzC40hzsZn/LVaDaZVQExd+J+3ycCSk0+ck=,tag:BqweBh9aL3FDlKFXm8kZqQ==,type:str]"
+	},
+	"auth": {
+		"mode": "ENC[AES256_GCM,data:jqVKfas8x2h770Ww,iv:i0lnZvCIl6sk/EQ/ac8HVX1Wz6140Q1sA96P3eme/wY=,tag:T6k1W83IVfm5h1C+2kqZmg==,type:str]",
+		"ownerSubject": "ENC[AES256_GCM,data:BNczhMbq/tiGaw1ESYqjGGBTPSnS,iv:VY4hSaL05DngzP5VxOX2EjoxKS55weLMgqRYfONnFQA=,tag:FM5rZ2+4AlbtQIeetxQ7lg==,type:str]"
+	},
+	"assets": {
+		"faviconUrl": "ENC[AES256_GCM,data:Yb3JjMCXBvDSsxHgtSNplYsSAfpJupzxYEiVjbSFUqS+EkmAd5I=,iv:vDlQvK+C4vlv17mV1dWRzGSo9OyQ52LhMQkymL508qo=,tag:Dn4Q9taqvXVAsa8gEJkxFQ==,type:str]"
+	},
+	"features": {
+		"forecastRead": "ENC[AES256_GCM,data:0+AemEk=,iv:c42uXQc8MFLzfzXwxhvoguX2FpP19MxmXI36mEXaffM=,tag:LoHi0wWJiTiJJ+aXKIV4ww==,type:bool]"
+	},
+	"sops": {
+		"age": [
+			{
+				"recipient": "age1vyjpe3sgrsf2yg934xa864rlf5t0nde5c6r4sxlvr68gr4pckd8s6j75va",
+				"enc": "-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5UmZnWll0cVo1ZmZ5TVA0\ndkZ2aXE4ZGw4TVB1RDVRUndjNFdkdnZ4SUdFCkp2cGNLK3lIQnY1a3Y1SG1wZWZS\ncTBrSVJ0MU9HYjlSYlVpRnFpYXp2YkUKLS0tIFRzZnU2MXlOTUNZNmh2Ykt0UUdx\nWUt5Zk1jbEtTWVhoN000K3FnMzV1d2sKLfyJyh4kEKRUSDBue5TR6QPiDPQxTj2p\n5pZisrQd3iLYi7WSnB2IHdXG+/tHGriz99F3PwjxORux8+xb0LaLRg==\n-----END AGE ENCRYPTED FILE-----\n"
+			}
+		],
+		"lastmodified": "2026-12-23T14:56:07Z",
+		"mac": "ENC[AES256_GCM,data:tpMSAUEgftZStRl5vCVHTQ58I8xWR9NhrpOLc+q23PJikYVgF9zk6Eih9AG/NF0RBxGdjiZrWeywAd32AsVDEEvoLI3mfJO9HeTNW+OwL94JJZGuP5w+Rue6f78TL5Yp3/nXlD/KRFMam9rB4PYyK8Awe+6J6LQkJSHDvbGGC6A=,iv:0zkaHmjXBjVtpeZBE4kSGFeB4KfwaBGBVHpCZ5q2NQo=,tag:ArpxwGCxTw4d2OmPuj1pdQ==,type:str]",
+		"unencrypted_suffix": "_unencrypted",
+		"version": "3.12.2"
+	}
+}
