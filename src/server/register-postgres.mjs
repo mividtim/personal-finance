@@ -18,6 +18,7 @@ export class StatementPeriodRefused extends Error {
   }
 }
 const readOnly = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+const scopedRead = 'BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY'
 
 const transactionSettings = `
   SET LOCAL search_path = pg_catalog, public;
@@ -83,6 +84,16 @@ const lockEntry = `
   FOR UPDATE
 `
 const editEntry = 'SELECT public.edit_scheduled_entry($1, $2, $3::date, $4::bigint, $5, $6::bigint)'
+const scopedEdit = 'SELECT public.candidate_edit_scheduled_entry($1, $2::date, $3::bigint, $4, $5::bigint)'
+const boundedEntries = `
+  SELECT CASE WHEN octet_length(id) + octet_length(description) <= 1024 THEN id END AS id,
+    to_char(effective, 'YYYY-MM-DD') AS date, position::text,
+    CASE WHEN octet_length(id) + octet_length(description) <= 1024 THEN description END AS description, delta::text
+  FROM public.read_scheduled_entries($1)
+  WHERE NOT cancelled AND effective BETWEEN $2::date AND $3::date
+  ORDER BY effective, position, id COLLATE "C"
+  LIMIT 401
+`
 const forecastSnapshot = `
   SELECT public.candidate_forecast_snapshot($1::text, $2::date, $3::date, $4::date, $5::date) AS snapshot
 `
@@ -90,18 +101,20 @@ const stagePeriod = `
   SELECT public.candidate_stage_csv_period($1, $2::date, $3::date, $4::numeric, $5::numeric, $6::jsonb) AS status
 `
 
-function settings(env) {
-  const host = env.SCHEDULE_POSTGRES_HOST
-  const port = env.SCHEDULE_POSTGRES_PORT
-  const database = env.SCHEDULE_POSTGRES_DATABASE
-  const user = env.SCHEDULE_POSTGRES_USER
-  const password = env.SCHEDULE_POSTGRES_PASSWORD
-  const ca = env.SCHEDULE_POSTGRES_CA
+function settings(env, login, databaseCa) {
+  const {host, port, database, user, password, ca} = login ? {...login, ca: databaseCa} : {
+    host: env.SCHEDULE_POSTGRES_HOST,
+    port: env.SCHEDULE_POSTGRES_PORT,
+    database: env.SCHEDULE_POSTGRES_DATABASE,
+    user: env.SCHEDULE_POSTGRES_USER,
+    password: env.SCHEDULE_POSTGRES_PASSWORD,
+    ca: env.SCHEDULE_POSTGRES_CA,
+  }
   const dnsName = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
   if (!host || host.length > 253 || !(isIP(host) || dnsName.test(host)) ||
       !/^[1-9][0-9]{0,4}$/.test(port ?? '') || Number(port) > 65535 ||
       !/^[a-z][a-z0-9_]{0,62}$/.test(database ?? '') ||
-      !/^easywind_candidate_[a-z0-9_]{1,32}$/.test(user ?? '') ||
+      !(login ? /^[a-z][a-z0-9_]{0,62}$/ : /^easywind_candidate_[a-z0-9_]{1,32}$/).test(user ?? '') ||
       !password || password.length > 1024 || password.includes('\0') ||
       (ca !== undefined && !ca.trim()) ||
       process.env.PGOPTIONS || process.env.PGREPLICATION || process.env.PGBINARY) {
@@ -126,31 +139,38 @@ function settings(env) {
   }
 }
 
-function validDay(value, firstDay) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-      value < firstDay || value > yearEnd) return false
+function validDay(value, firstDay, lastDay = yearEnd) {
+  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) ||
+      value < firstDay || value > lastDay) return false
   const time = Date.parse(value)
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
 }
 
-function validEdit(data) {
-  return data && Object.keys(data).sort().join(',') === 'date,delta,description,id,position' &&
-    typeof data.id === 'string' && /^[a-z0-9-]{1,64}$/.test(data.id) &&
-    validDay(data.date, yearStart) &&
-    typeof data.position === 'string' && /^\d{1,6}$/.test(data.position) &&
-    typeof data.description === 'string' && data.description.trim().length > 0 &&
-    data.description.length <= 60 && !data.description.includes('\0') &&
-    typeof data.delta === 'string' && /^-?\d{1,9}$/.test(data.delta)
+function bigintValue(value) {
+  return typeof value === 'string' && /^(?:0|-?[1-9]\d{0,18})$/.test(value) &&
+    BigInt(value) >= -9223372036854775808n && BigInt(value) <= 9223372036854775807n
 }
 
-function stagingParameters(data) {
+function validEdit(data, scope) {
+  return data && Object.keys(data).sort().join(',') === 'date,delta,description,id,position' &&
+    typeof data.id === 'string' && /^[a-z0-9-]{1,64}$/.test(data.id) &&
+    validDay(data.date, scope?.firstDay ?? yearStart, scope?.lastDay ?? yearEnd) &&
+    (scope ? bigintValue(data.position) : typeof data.position === 'string' && /^\d{1,6}$/.test(data.position)) &&
+    typeof data.description === 'string' && data.description.trim().length > 0 &&
+    data.description.length <= 60 && !data.description.includes('\0') &&
+    (scope ? bigintValue(data.delta) : typeof data.delta === 'string' && /^-?\d{1,9}$/.test(data.delta))
+}
+
+function stagingParameters(data, scope) {
   if (!data || Object.keys(data).sort().join(',') !== 'batch,endDay,normalizedRows,startDay,statedClose,statedOpen') {
     throw invalidRequest()
   }
   const {batch, startDay, endDay, statedOpen, statedClose, normalizedRows} = data
+  const {firstDay = yearStart, lastDay = yearEnd, account: scopedAccount = account} = scope ?? {}
   const cents = value => typeof value === 'string' && value.length <= 20 && /^(0|-?[1-9][0-9]{0,18})$/.test(value)
   if (typeof batch !== 'string' || batch.length > 64 || !/^[a-z0-9][a-z0-9_-]*$/.test(batch) ||
-      !validDay(startDay, yearStart) || !validDay(endDay, yearStart) ||
+      !validDay(startDay, firstDay, lastDay) || !validDay(endDay, firstDay, lastDay) ||
+      (scope && (endDay < startDay || Date.parse(endDay) - Date.parse(startDay) >= scope.maxDays * 86400000)) ||
       !cents(statedOpen) || !cents(statedClose) ||
       !Array.isArray(normalizedRows) || normalizedRows.length < 1 || normalizedRows.length > 400) {
     throw invalidRequest()
@@ -163,7 +183,7 @@ function stagingParameters(data) {
     if (!Array.isArray(row) || row.length !== 5) throw invalidRequest()
     const [record, day, rowAccount, description, delta] = row
     if (!Number.isInteger(record) || record < 2 || record > 2147483647 ||
-        !validDay(day, yearStart) || rowAccount !== account ||
+        !validDay(day, firstDay, lastDay) || rowAccount !== scopedAccount ||
         typeof description !== 'string' || description.length > 1024 ||
         description.includes('\0') || !description.isWellFormed() || !cents(delta)) {
       throw invalidRequest()
@@ -175,8 +195,8 @@ function stagingParameters(data) {
   return [batch, startDay, endDay, statedOpen, statedClose, json]
 }
 
-export function createRegisterPostgres(env = process.env) {
-  const config = settings(env)
+export function createRegisterPostgres(env = process.env, scope) {
+  const config = settings(env, scope?.login, scope?.databaseCa)
   const pool = new pg.Pool(config)
   // Idle client failures are handled by pg-pool. Provider errors can contain
   // connection details, so do not forward them to the application logger.
@@ -192,6 +212,13 @@ export function createRegisterPostgres(env = process.env) {
       await client.query(transactionSettings)
       const gate = await client.query(backendAllowed, [config.user, config.database])
       if (gate.rows[0]?.allowed !== true) throw unavailable()
+      if (scope) {
+        const {capability, account, currency, firstDay, lastDay} = scope
+        await client.query("SELECT set_config('easywind.expected_scope', $1, true)",
+          [JSON.stringify([capability, account, currency, firstDay, lastDay])])
+        const match = await client.query('SELECT (easywind_scope.for_session($1)).account IS NOT NULL AS allowed', [capability])
+        if (match.rows[0]?.allowed !== true) throw unavailable()
+      }
       const result = await run(client)
       committed = (await client.query('COMMIT')).command === 'COMMIT'
       if (!committed) throw unavailable()
@@ -207,8 +234,28 @@ export function createRegisterPostgres(env = process.env) {
   }
 
   let closing
+  function requireCapability(capability) {
+    if (scope && scope.capability !== capability) throw unavailable()
+  }
+
   return {
     async readRegister(statement = null) {
+      requireCapability('register-read')
+      if (scope) {
+        if (statement !== null) throw invalidRequest()
+        return transaction(readOnly, async client => {
+          await client.query('SELECT account FROM public.scheduled_entries WHERE false')
+          const gate = await client.query(`
+            SELECT easywind_scope.has_policy('public.scheduled_entries', 'candidate_register_read', 'r',
+              'easywind_scope.allows(''register-read''::text, account, effective)', NULL) AS allowed
+          `)
+          if (gate.rows[0]?.allowed !== true) throw unavailable()
+          const entries = await client.query(boundedEntries, [scope.account, scope.firstDay, scope.lastDay])
+          if (entries.rows.length > 400 || entries.rows.some(row => row.id === null) ||
+              Buffer.byteLength(JSON.stringify(entries.rows)) > 262144) throw unavailable()
+          return {entries: entries.rows, closes: [], checks: [], needsReview: false}
+        })
+      }
       if (statement !== null && !validDay(statement, earliestClose)) throw invalidRequest()
       return transaction(readOnly, async client => {
         const entries = await client.query(readEntries, [account, yearStart, yearEnd])
@@ -217,31 +264,42 @@ export function createRegisterPostgres(env = process.env) {
         return {entries: entries.rows, closes: closes.rows, checks}
       })
     },
-    async readCandidateForecast(scope, statement = null, end = null) {
+    async readCandidateForecast(forecast, statement = null, end = null) {
+      requireCapability('forecast')
       const ranged = statement !== null || end !== null
-      if (scope.account !== account) throw invalidRequest()
-      if (ranged && !validForecastRange(statement, end, scope)) throw new ForecastRangeRefused()
-      return transaction(readOnly, async client => {
-        const parameters = [scope.account, scope.firstClose, scope.lastDay, statement, end]
+      if (scope ? forecast.account !== scope.account || forecast.firstClose !== scope.firstDay ||
+          forecast.lastDay !== scope.lastDay : forecast.account !== account) throw invalidRequest()
+      if (ranged && (!validForecastRange(statement, end, forecast) ||
+          (scope && Date.parse(end) - Date.parse(statement) > scope.maxDays * 86400000))) {
+        throw new ForecastRangeRefused()
+      }
+      return transaction(scopedRead, async client => {
+        const parameters = [forecast.account, forecast.firstClose, forecast.lastDay, statement, end]
         const result = await client.query(forecastSnapshot, parameters).catch(error => {
           if (ranged && error.code === '22023') throw new ForecastRangeRefused()
           throw error
         })
         if (result.rowCount !== 1) throw unavailable()
-        return candidateForecastResult(result.rows[0].snapshot, scope, statement, end)
+        return candidateForecastResult(result.rows[0].snapshot, forecast, statement, end)
       })
     },
     async editScheduledEntry(data) {
-      if (!validEdit(data)) throw invalidRequest()
+      requireCapability('schedule')
+      if (!validEdit(data, scope)) throw invalidRequest()
       const {id, date, position, description, delta} = data
       return transaction('BEGIN', async client => {
+        if (scope) {
+          await client.query(scopedEdit, [id, date, position, description, delta])
+          return
+        }
         const match = await client.query(lockEntry, [account, id, yearStart, yearEnd])
         if (match.rowCount !== 1) throw unavailable()
         await client.query(editEntry, [account, id, date, position, description, delta])
       })
     },
     async stageStatementPeriod(data) {
-      const parameters = stagingParameters(data)
+      requireCapability('import')
+      const parameters = stagingParameters(data, scope)
       return transaction('BEGIN ISOLATION LEVEL READ COMMITTED', async client => {
         const result = await client.query(stagePeriod, parameters).catch(error => {
           // Preserve only the two refusals exposed by the scoped wrapper.

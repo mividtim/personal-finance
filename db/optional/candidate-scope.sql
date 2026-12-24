@@ -5,7 +5,7 @@ REVOKE ALL ON SCHEMA easywind_scope FROM PUBLIC;
 
 CREATE TABLE easywind_scope.capability (
   login_role regrole PRIMARY KEY,
-  capability text NOT NULL CHECK (capability IN ('forecast', 'import', 'schedule', 'opening')),
+  capability text NOT NULL CHECK (capability IN ('register-read', 'forecast', 'import', 'schedule', 'opening')),
   account text NOT NULL CHECK (length(account) BETWEEN 1 AND 512 AND btrim(account) <> ''),
   currency text NOT NULL DEFAULT 'USD' CHECK (currency = 'USD'),
   first_day date NOT NULL,
@@ -18,11 +18,17 @@ CREATE TABLE easywind_scope.capability (
 );
 
 CREATE FUNCTION easywind_scope.for_session(operation text)
-RETURNS easywind_scope.capability LANGUAGE sql STABLE
+RETURNS easywind_scope.capability LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
   SELECT s.* FROM easywind_scope.capability s
   JOIN pg_roles r ON r.oid = s.login_role AND r.rolcanlogin
-  WHERE r.rolname = session_user AND s.capability = operation;
+  WHERE r.rolname = session_user AND s.capability = operation
+    AND (
+      COALESCE(current_setting('easywind.expected_scope', true), '') = ''
+      OR jsonb_build_array(s.capability, s.account, s.currency,
+        to_char(s.first_day, 'YYYY-MM-DD'), to_char(s.last_day, 'YYYY-MM-DD'))
+        = NULLIF(current_setting('easywind.expected_scope', true), '')::jsonb
+    );
 $$;
 
 CREATE FUNCTION easywind_scope.allows(operation text, row_account text, row_day date DEFAULT NULL)

@@ -5,12 +5,15 @@ import { calendarDay } from './candidate-config.mjs'
 
 const maxBodyBytes = 256 * 1024
 const maxRowsBytes = 240 * 1024
-const firstDay = '2034-01-01'
-const lastDay = '2034-12-31'
-const account = 'fictional-checking'
-const invalid = {error:'Enter a valid, reconciled fictional checking statement.'}
-const cents = value => typeof value === 'string' && value === value.trim() && /^-?\d{1,12}\.\d{2}$/.test(value) ?
-  BigInt(value.replace('.', '')) : null
+export const fixtureStatementScope = Object.freeze({
+  firstDay: '2034-01-01', lastDay: '2034-12-31', account: 'fictional-checking',
+})
+function cents(value, fixture) {
+  const format = fixture ? /^-?\d{1,12}\.\d{2}$/ : /^-?\d{1,17}\.\d{2}$/
+  if (typeof value !== 'string' || !format.test(value)) return null
+  const amount = BigInt(value.replace('.', ''))
+  return amount >= -9223372036854775808n && amount <= 9223372036854775807n ? amount : null
+}
 
 export const importCapability = 'public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)'
 const statement = `WITH payload AS (
@@ -39,7 +42,7 @@ async function importBody(req) {
 }
 
 export function createPsqlStatementImport(runBoundImport) {
-  return createStatementImport(async data => {
+  return createStatementImport(fixtureStatementScope, async data => {
     const payload = JSON.stringify({batch:data.batch, start:data.startDay, end:data.endDay,
       opening:data.statedOpen, closing:data.statedClose, rows:data.normalizedRows})
     try {
@@ -53,7 +56,11 @@ export function createPsqlStatementImport(runBoundImport) {
   })
 }
 
-export function createStatementImport(stageStatementPeriod) {
+export function createStatementImport(scope, stageStatementPeriod) {
+  const {account, firstDay, lastDay, maxDays = 62, csvLabel = account} = scope
+  const fixture = scope === fixtureStatementScope
+  const invalid = {error: fixture ?
+    'Enter a valid, reconciled fictional checking statement.' : 'Enter a valid, reconciled checking statement.'}
   const parser = readFileSync(new URL('../web/csv-parser.js', import.meta.url), 'utf8')
   const parse = new Script(parser + '\npreviewCsv(csv)')
 
@@ -62,20 +69,21 @@ export function createStatementImport(stageStatementPeriod) {
     const fields = confirm ? 'batch,closing,csv,end,opening,preview,start' : 'batch,closing,csv,end,opening,start'
     if (!data || Object.keys(data).sort().join(',') !== fields) return send(400, invalid)
     const {batch, start, end, csv} = data
-    const opening = cents(data.opening), closing = cents(data.closing)
+    const opening = cents(data.opening, fixture), closing = cents(data.closing, fixture)
     if (typeof start !== 'string' || typeof end !== 'string') return send(400, invalid)
     const span = (calendarDay(end) - calendarDay(start)) / 86400000
     if (typeof batch !== 'string' || batch !== batch.trim() || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(batch) ||
         !Number.isInteger(span) ||
-        start < firstDay || end > lastDay || span < 0 || span > 61 ||
+        start < firstDay || end > lastDay || span < 0 || span >= maxDays ||
         opening === null || closing === null || typeof csv !== 'string' ||
         !csv.isWellFormed() || csv.includes('\0')) return send(400, invalid)
 
-    const {rows, errors} = parse.runInContext(createContext({csv}), {timeout:1000})
-    if (!rows?.length || errors.length || rows.some(([,day,acct,description]) =>
-      day < start || day > end || acct !== account || /[\x00-\x1f\x7f]/.test(description))) {
+    const {rows: parsed, errors, layout} = parse.runInContext(createContext({csv}), {timeout:1000})
+    if ((!fixture && layout !== 'Register') || !parsed?.length || errors.length || parsed.some(([,day,label,description]) =>
+      day < start || day > end || label !== csvLabel || /[\x00-\x1f\x7f]/.test(description))) {
       return send(400, invalid)
     }
+    const rows = parsed.map(([record, day,, description, delta]) => [record, day, account, description, delta])
     const distinct = new Set(rows.map(([,day,,description,delta]) => JSON.stringify([day,description,delta])))
     // Leave space for the whitespace PostgreSQL adds when rendering jsonb.
     if (distinct.size !== rows.length || Buffer.byteLength(JSON.stringify(rows)) > maxRowsBytes) {
