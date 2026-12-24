@@ -199,7 +199,7 @@ if (rangeForm && hasRange()) {
   rangeForm.elements.end.value = params.get('end')
 }
 const lockOpening = locked => {
-  locked = locked || !!scopedEditRetry
+  locked = locked || !!scopedEditRetry || scopedEditStale
   openingChoice.disabled = applyOpening.disabled = locked
   if (payoffOptIn) payoffOptIn.disabled = locked
   if (rangeForm) for (const control of rangeForm.elements) {
@@ -237,7 +237,7 @@ if (rangeForm) rangeForm.onsubmit = event => {
   applyForecast(new URLSearchParams({statement:selected, end:rangeForm.elements.end.value}))
 }
 function applyForecast(next) {
-  if (scopedEditRetry) return
+  if (scopedEditRetry || scopedEditStale) return
   params = next
   const url = new URL(location.href)
   url.search = params
@@ -248,6 +248,7 @@ let editing = null
 let changingRehearsal = false
 const pendingKey = 'scheduled-create:' + fixtureAccount
 let scopedEditRetry = null
+let scopedEditStale = false
 let pending = null
 const fields = Array.from(form.querySelectorAll('input'))
 function lockPending() {
@@ -524,7 +525,7 @@ async function refresh(compare = false, purchaseOptions = null) {
     }
     if (!uiScope) document.querySelector('#default-horizon').textContent = (hasRange() ? 'Custom forecast range' : '2034 forecast') +
       ' · Reserve ' + formatExactUsdCents(forecastReserve)
-    save.disabled = !editable
+    save.disabled = !editable || scopedEditStale
     return entries
   } catch (error) {
     if (!uiScope) throw error
@@ -687,7 +688,7 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
 
 form.onsubmit = async event => {
   event.preventDefault()
-  if (!registerAvailable || signedRangeRequested()) return
+  if (!registerAvailable || signedRangeRequested() || scopedEditStale) return
   if (save.disabled || changingRehearsal || (editOnly && !editing)) return
   let data = pending ?? scopedEditRetry
   if (!data) {
@@ -750,7 +751,7 @@ form.onsubmit = async event => {
       return
     }
     if (uiScope) {
-      const receipt = await scopedUi.read(response)
+      const receipt = await scopedUi.read(response, {write:true})
       if (response.ok && receipt?.saved !== true) throw new Error('Unconfirmed receipt')
       if (!response.ok && ![400, 409, 422].includes(response.status)) throw new Error('Save failed')
       scopedEditRetry = null
@@ -772,7 +773,16 @@ form.onsubmit = async event => {
       pending = null
       lockPending()
     }
-  } catch {
+  } catch (error) {
+    if (scopedUi && error instanceof scopedUi.StaleRegisterScopeError) {
+      scopedEditStale = true
+      scopedEditRetry = null
+      save.textContent = 'Save changes'
+      table.replaceChildren()
+      clearForecast('')
+      statusLine.textContent = error.message
+      return
+    }
     if (scopedEditRetry) {
       save.textContent = 'Retry same save'
       statusLine.textContent = 'Save could not be confirmed. Retry the same entry.'

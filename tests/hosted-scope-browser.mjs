@@ -37,6 +37,7 @@ const empty = {entries:[], closes:[], checks:[], needsReview:false}
 const opening = '9007199254740993'
 const previewToken = 'a'.repeat(64)
 let active = alpha, returned = alpha, importPreview, badRange = false, loseConfirm = false, loseSave = false
+let malformedSave = false
 let storedRow = row
 const requests = []
 const incoming = []
@@ -86,6 +87,7 @@ try {
         if (loseConfirm) return json({result:'accepted',end:data.end}, 200, beta)
         return json({result:'replayed',end:data.end})
       }
+      if (malformedSave) return send('application/json', JSON.stringify({scope:beta}), 409)
       if (loseSave) return json(null, 503)
       storedRow = data
       return json({saved:true})
@@ -114,6 +116,7 @@ try {
     document.querySelector(selector)?.textContent === value, {selector,value}, {timeout:8000})
   const navigate = path => page.goto(origin + path)
   const rangePath = '/?statement=' + close + '&end=' + end
+  const staleMessage = 'Account scope changed. Reload this page and check what was saved before trying again.'
   const pass = message => console.log('PASS ' + message)
 
   console.log('Chromium ' + browser.version() + ' · Node ' + process.version)
@@ -158,14 +161,38 @@ try {
   await text('#status','Save could not be confirmed. Retry the same entry.')
   assert.equal(await loc('#entry [name=amount]').isDisabled(), true)
   loseSave = false
+  malformedSave = true
+  const malformed = page.waitForResponse(response =>
+    response.url().endsWith('/scheduled') && response.status() === 409)
+  await page.getByRole('button',{name:'Retry same save'}).click()
+  await malformed
+  await text('#status','Save could not be confirmed. Retry the same entry.')
+  malformedSave = false
   await page.getByRole('button',{name:'Retry same save'}).click()
   await text('#status','Saved to the database.')
   const edits = incoming.filter(request => request.path === '/scheduled')
-  assert.equal(edits.length, 2)
+  assert.equal(edits.length, 3)
   assert.deepEqual(edits[0],edits[1])
-  assert.deepEqual(edits[1].data, {...row,delta:'-3'})
+  assert.deepEqual(edits[1],edits[2])
+  assert.deepEqual(edits[2].data, {...row,delta:'-3'})
+  await page.getByRole('button',{name:'Edit <Synthetic row>'}).click()
+  await loc('#entry [name=amount]').fill('-0.04')
+  loseSave = true
+  await loc('#save').click()
+  await text('#status','Save could not be confirmed. Retry the same entry.')
+  active = returned = {...alpha, edit:{...alpha.edit,firstDay:'2044-04-02'}}
+  await page.getByRole('button',{name:'Retry same save'}).click()
+  await text('#status',staleMessage)
+  assert.equal(staleWrites,1)
+  assert.equal(await loc('#save').isDisabled(),true)
+  assert.equal(await loc('#cancel').isDisabled(),true)
+  assert.equal(await loc('#entry [name=amount]').isDisabled(),true)
+  assert.equal(await page.getByRole('button',{name:'Edit <Synthetic row>'}).count(),0)
+  assert.equal(incoming.filter(request => request.path === '/scheduled').length,4)
+  active = returned = alpha
+  loseSave = false
   storedRow = row
-  pass('Edit uses its own bounds and resends the identical exact-cent payload after an uncertain receipt')
+  pass('Edit retries the identical payload after 503 or malformed 409, then disables controls and prompts reload on a valid stale-scope 409')
 
   const csv = label => 'date,account,description,amount\n' + date + ',"' +
     label.replaceAll('"','""') + '",<Synthetic import>,+0.01'
@@ -221,7 +248,11 @@ try {
     response.url().endsWith('/statement-import/confirm') && response.status() === 409)
   await page.getByRole('button',{name:'Retry same statement import'}).click()
   await refused
-  assert.equal(staleWrites,1)
+  await text('#import-status',staleMessage)
+  assert.equal(staleWrites,2)
+  assert.equal(await loc('#confirm').isDisabled(),true)
+  assert.equal(await loc('#preview').isDisabled(),true)
+  assert.equal(await loc('[name=csv]').getAttribute('readonly'),'')
   assert.equal(await loc('#saved-forecast').isVisible(), false)
   for (const projection of [revised, beta]) {
     active = returned = projection
@@ -232,7 +263,7 @@ try {
   }
   assert.equal(incoming.length,count)
   assert.deepEqual(await page.evaluate(() => Object.keys(sessionStorage)), [])
-  pass('Literal CSV mapping refuses foreign labels, keeps the account selector out of the payload, retains the exact retry within its page, and clears it across account and date scopes. A stale scope precondition receives 409')
+  pass('Import retries the identical payload after a mismatched 2xx, then disables review and confirm and prompts reload on a valid stale-scope 409')
 
   const betaDay = '2048-04-30'
   const betaCsv = `date,account,description,amount

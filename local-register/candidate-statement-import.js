@@ -8,7 +8,7 @@ const forecast = document.querySelector('#saved-forecast')
 const scopedUi = globalThis.scopedRegisterUi
 const scope = scopedUi?.scope
 const importBounds = scope?.statementImport
-let preview, busy = false, confirmUncertain = false
+let preview, busy = false, confirmUncertain = false, scopeStale = false
 
 if (importBounds) {
   document.querySelector('h1').textContent = 'Import a statement for ' + scope.displayLabel
@@ -61,7 +61,7 @@ async function sendStatement(endpoint, data) {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
   })
   if (scope) {
-    const data = await scopedUi.read(response)
+    const data = await scopedUi.read(response, {write:true})
     if (response.ok) return data
     if (endpoint === 'confirm' && [400, 409, 422].includes(response.status)) {
       resetPreview()
@@ -76,17 +76,27 @@ async function sendStatement(endpoint, data) {
   return result
 }
 
-function setBusy(value) {
-  busy = value
-  previewButton.disabled = busy || confirmUncertain
-  confirmImport.disabled = busy || !preview
-  for (const field of form.querySelectorAll('input, textarea')) field.readOnly = busy || confirmUncertain
+function showImportError(error) {
+  if (scopedUi && error instanceof scopedUi.StaleRegisterScopeError) {
+    scopeStale = true
+    confirmUncertain = false
+    resetPreview()
+    confirmImport.textContent = 'Confirm statement import'
+  }
+  statusOutput.textContent = error.message
 }
 
-form.addEventListener('input', () => { if (!confirmUncertain) resetPreview() })
+function setBusy(value) {
+  busy = value
+  previewButton.disabled = busy || confirmUncertain || scopeStale
+  confirmImport.disabled = busy || !preview || scopeStale
+  for (const field of form.querySelectorAll('input, textarea')) field.readOnly = busy || confirmUncertain || scopeStale
+}
+
+form.addEventListener('input', () => { if (!confirmUncertain && !scopeStale) resetPreview() })
 form.addEventListener('submit', async event => {
   event.preventDefault()
-  if (busy || confirmUncertain || (!scope && !document.documentElement.dataset.fixtureScope)) return
+  if (busy || confirmUncertain || scopeStale || (!scope && !document.documentElement.dataset.fixtureScope)) return
   resetPreview()
   const data = Object.fromEntries(new FormData(form))
   setBusy(true)
@@ -107,14 +117,14 @@ form.addEventListener('submit', async event => {
     preview = {...data, preview:result.preview}
     statusOutput.textContent = `${result.rows.length} ${scope && result.rows.length === 1 ? 'row reconciles' : 'rows reconcile'} to ${formatExactUsdCents(result.calculated)}. Nothing saved.`
   } catch (error) {
-    statusOutput.textContent = error.message
+    showImportError(error)
   } finally {
     setBusy(false)
   }
 })
 
 confirmImport.addEventListener('click', async () => {
-  if (busy || !preview) return
+  if (busy || !preview || scopeStale) return
   setBusy(true)
   try {
     const result = await sendStatement('confirm', preview)
@@ -132,7 +142,9 @@ confirmImport.addEventListener('click', async () => {
       forecast.hidden = false
     }
   } catch (error) {
-    if (scope && preview) {
+    if (scopedUi && error instanceof scopedUi.StaleRegisterScopeError) {
+      showImportError(error)
+    } else if (scope && preview) {
       confirmUncertain = true
       confirmImport.textContent = 'Retry same statement import'
       statusOutput.textContent = 'Statement import could not be confirmed. Retry the same statement.'

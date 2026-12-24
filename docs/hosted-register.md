@@ -130,6 +130,9 @@ account from trusted configuration.
 The scoped browser sends `X-Register-Scope` on statement preview, confirmation,
 and scheduled edits. Compare exactly one header to
 `publicScopeRequestContext(trustedProjection)` before processing a write.
+For a stale precondition, return HTTP 409 with the current trusted projection
+in the response envelope. The page disables its write controls and directs
+the operator to reload and check saved state.
 This header is a precondition for using the page’s scope. The signed
 admission and trusted server scope establish authorization. An uncertain
 write retains its exact payload in the current page for retry. Reloading

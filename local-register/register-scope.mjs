@@ -94,6 +94,12 @@ function importRange(scope, start, end) {
     days >= 1 && days <= scope.maxDays
 }
 
+class StaleRegisterScopeError extends Error {
+  constructor() {
+    super('Account scope changed. Reload this page and check what was saved before trying again.')
+  }
+}
+
 if (typeof document !== 'undefined') {
   const page = document.documentElement.dataset.scopePage
   let scope
@@ -108,9 +114,14 @@ if (typeof document !== 'undefined') {
     // The server supplies this envelope from the request's trusted scope.
     // The write header is a precondition to compare with server-owned scope.
     const scopeIdentity = JSON.stringify(scope)
-    const read = async response => {
+    const read = async (response, {write = false} = {}) => {
       const envelope = await response.json()
-      if (JSON.stringify(publicRegisterScope(envelope?.scope)) !== scopeIdentity) {
+      const responseScope = publicRegisterScope(envelope?.scope)
+      if (!responseScope || !Object.hasOwn(envelope, 'data')) {
+        throw new Error('Account scope could not be confirmed.')
+      }
+      if (JSON.stringify(responseScope) !== scopeIdentity) {
+        if (write && response.status === 409) throw new StaleRegisterScopeError()
         throw new Error('Account scope could not be confirmed.')
       }
       return envelope.data
@@ -119,7 +130,7 @@ if (typeof document !== 'undefined') {
       method, headers:{'Content-Type':'application/json', [registerScopeHeader]:encodeURIComponent(scopeIdentity)},
       body:JSON.stringify(data),
     })
-    globalThis.scopedRegisterUi = {scope, read, write, forecastRange, importRange, inBounds, cents}
+    globalThis.scopedRegisterUi = {scope, read, write, forecastRange, importRange, inBounds, cents, StaleRegisterScopeError}
     if (page === 'register') await import('/register.js')
     if (page === 'import') await import('/candidate-statement-import.js')
   }
