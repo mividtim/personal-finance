@@ -61,10 +61,12 @@ check. See [Vercel deployment methods](https://vercel.com/docs/deployments) and
 Prefer a short-lived Vercel CLI OIDC exchange where the account and each
 required operation support it. Grant `id-token: write` only where an exchange
 is needed. Bind the policy to the exact GitHub repository, audience, protected
-environment, workflow ref, main ref and Vercel project. Inspect the effective
-permissions for pull/build settings, stage and inspect, alias, and promote.
-Verify the Preview identity cannot change Production routing or load Production
-credentials. Where an operation requires a token, use a separate, narrowly
+environment, workflow ref, main ref and Vercel project. During future synthetic
+provider acceptance, confirm CLI OIDC support on Hobby and use read-only
+policy inspection to record the effective permissions and distinct trusted
+job claims for both targets. Establish stage isolation from those effective
+permissions. Command names, project scope and CLI target flags alone cannot
+prove it. Keep release identities out of PR CI. Where an operation requires a token, use a separate, narrowly
 scoped expiring credential subject to the same isolation. If the provider
 cannot enforce the required boundary with available roles, keep activation
 blocked. A team-wide admin token is outside the contract. See
@@ -162,9 +164,13 @@ blocked. A team-wide admin token is outside the contract. See
 - PER-113 commits each file and its receipt together. A failed file may leave
   an earlier prefix committed. Keep the prior application compatible with
   every committed prefix. On disconnect or ambiguity, verify receipts under
-  the database lock before retry. Rehearse app rollback to the recorded prior
-  deployment while schema-compatible, and practice forward repair or a
-  separately authorized restore for schema/data recovery.
+  the database lock before retry. In the future synthetic provider rehearsal,
+  confirm the recorded prior protected deployment is eligible for rollback,
+  then prove it can decrypt its bundled stage config and connect to the
+  post-migration synthetic DB after synthetic credential rotation. If it
+  cannot, rebuild the prior reviewed code with current stage config and
+  credentials or repair forward, then smoke the exact resulting deployment
+  before routing. Rehearse any schema or data restore separately.
 - Live acceptance needs the merged PER-113 runner and PER-115 handler with
   the PER-114 adapter and the PER-110/111 signed paths. The scoped forecast
   and import capability dependencies need their own proven grants. Verify
