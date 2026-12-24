@@ -71,6 +71,21 @@ exercise Vercel's tracing, output, secret injection or function runtime.
 [Vercel limits](https://vercel.com/docs/functions/limitations) ·
 [Vercel environment variables](https://vercel.com/docs/environment-variables)
 
+### CI artifact handoff
+
+The [artifact workflow](../.github/workflows/release-artifact.yml) builds the
+synthetic Vercel output once and seals the same directory twice in distinct
+temporary destinations. It fixes tar entry order, ownership and timestamps, and
+uses a fixed gzip timestamp and an empty gzip filename. It compares the archives
+and manifests byte for byte before uploading one pair with three-day retention.
+A separate job verifies and exercises the downloaded output.
+
+Both jobs pin Node 24.22.3. They use GitHub's rolling Ubuntu 24.04 x64 runner and
+record its image and kernel along with the bundled Python, zlib and OpenSSL
+versions in the job logs. The byte comparison establishes deterministic sealing
+of one output tree under that toolchain. Independent rebuild reproducibility and
+signed provenance require separate evidence.
+
 ## Rotation and history
 
 Version configuration in Git through reviewed edits to the same three paths.
