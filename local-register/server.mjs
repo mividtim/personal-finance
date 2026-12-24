@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { candidateOwnerConfig } from './candidate-owner.mjs'
 import { calendarDay, candidateConfig } from './candidate-config.mjs'
+import { candidateForecastResult, forecastRange, maxForecastDays } from './candidate-forecast.mjs'
 import { createStatementImport, importCapability } from './candidate-statement-import.mjs'
 import { worksheetPreview } from './worksheet-preview.mjs'
 import { cardPayoffSummary } from './card-payoff-summary.mjs'
@@ -58,7 +59,6 @@ if (!/^\d{1,18}$/.test(purchaseTimingReserve)) throw new Error('Invalid fictiona
 const monthlyLimit = 256
 const account = 'fictional-checking'
 const candidateForecast = candidate?.forecast
-const maxForecastDays = 366
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
   database:'easywind_synthetic', password:'disposable-ci-only'}
 const origin = () => 'http://127.0.0.1:' + server.address().port
@@ -205,19 +205,7 @@ async function readCandidateForecast(statement = null, end = null) {
   const result = JSON.parse(await candidateSql(query,
     ':account :firstClose :lastDay' + (range ? ' :statement :end' : ''),
     {...scope, ...(range ? {statement, end} : {})}, {readOnly:true}))
-  if (result.scope?.version !== 1 || result.scope.maxProjectedDays !== maxForecastDays ||
-      result.scope.account !== scope.account || result.scope.firstClose !== scope.firstClose ||
-      result.scope.lastDay !== scope.lastDay) throw new Error('Candidate forecast scope mismatch.')
-  if (!range) {
-    if (!Array.isArray(result.closes)) throw new Error('Candidate forecast picker unavailable.')
-    return result.closes
-  }
-  if (result.opening !== statement || result.ending !== end || !/^-?\d+$/.test(result.openingBalance ?? '') ||
-      typeof result.needsReview !== 'boolean' || !Array.isArray(result.scheduled) || !Array.isArray(result.checks)) {
-    throw new Error('Candidate forecast snapshot unavailable.')
-  }
-  return {entries:result.scheduled, checks:result.checks, needsReview:result.needsReview,
-    closes:[{date:result.opening, balance:result.openingBalance}]}
+  return candidateForecastResult(result, scope, statement, end)
 }
 
 const readRange = (statement, end) => sql(`
@@ -395,16 +383,6 @@ const server = createServer(async (req, res) => {
           create: candidate.create, forecast: candidateForecast, label: candidate.create ?
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.'
         })
-        if (candidateForecast) {
-          content = content.replace('<form id="opening-form">', '<form id="opening-form" hidden>')
-            .replace('<form id="forecast-range">', '<form id="forecast-range" data-signed-range>')
-            .replace('<input name="close" type="date" disabled>',
-              `<input name="close" type="date" min="${candidateForecast.firstClose}" max="${candidateForecast.lastDay}" disabled>`)
-            .replace('<input name="end" type="date" disabled>',
-              `<input name="end" type="date" min="${candidateForecast.firstClose}" max="${candidateForecast.lastDay}" disabled>`)
-            .replace('  <button disabled>Apply date range</button>',
-              '  <button disabled>Apply date range</button> <a href="/">Return to the 2034 register</a>')
-        }
       }
       if ((candidate || owner) && assetPath === '/') {
         content = withoutWorksheet(content, candidateForecast)
@@ -422,14 +400,11 @@ const server = createServer(async (req, res) => {
       const requested = params.get('statement') ?? ''
       if (params.has('cardPayoff') && !cardPayoffRehearsal) return send(404, {error:'Not found.'})
       if (candidateForecast && params.size) {
-        const end = params.get('end')
-        const days = (calendarDay(end) - calendarDay(requested)) / 86400000
+        const range = forecastRange(params, candidateForecast)
         const refused = () => send(400, {error:'Invalid or unavailable forecast range.'})
-        if (params.size !== 2 || params.getAll('statement').length !== 1 || params.getAll('end').length !== 1 ||
-            !Number.isInteger(days) || days < 1 || days > maxForecastDays ||
-            requested < candidateForecast.firstClose || end > candidateForecast.lastDay) return refused()
+        if (!range) return refused()
         try {
-          return send(200, await readCandidateForecast(requested, end))
+          return send(200, await readCandidateForecast(range.statement, range.end))
         } catch (error) {
           if (/\bERROR:\s+22023\b/.test(error.stderr ?? '')) return refused()
           throw error

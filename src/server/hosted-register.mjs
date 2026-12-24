@@ -1,10 +1,11 @@
 import {createPublicKey} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {assets} from '../../hosted/assets.mjs'
+import {forecastRange} from '../../local-register/candidate-forecast.mjs'
 import {signedRegisterOptions, withoutRehearsal, withoutWorksheet} from '../../local-register/signed-register-html.mjs'
 import {bundledFaviconUrls, defaultFaviconLink, renderFavicon} from '../favicon.ts'
 import {withHostedAdmission} from './hosted-admission.mjs'
-import {createRegisterPostgres} from './register-postgres.mjs'
+import {createRegisterPostgres, ForecastRangeRefused} from './register-postgres.mjs'
 
 function send(res, code, payload, format = 'application/json') {
   res.writeHead(code, {
@@ -57,7 +58,8 @@ const packaged = file => readFileSync(new URL('../../' + file, import.meta.url),
 
 export function createHostedRegister(config) {
   const hosting = config.fixtureHosting
-  if (!hosting || config.features.forecastRead || !bundledFaviconUrls.includes(config.assets.faviconUrl)) {
+  if (!hosting || config.features.forecastRead !== !!hosting.forecast ||
+      !bundledFaviconUrls.includes(config.assets.faviconUrl)) {
     throw new Error('Hosted fixture configuration required.')
   }
 
@@ -72,7 +74,10 @@ export function createHostedRegister(config) {
   }
   const readSettings = databaseSettings(config.database.connectionUrl, hosting.databaseCa)
   const editSettings = databaseSettings(hosting.editConnectionUrl, hosting.databaseCa)
-  const registerHtml = signedRegisterOptions(withoutWorksheet(withoutRehearsal(packaged('local-register/register.html'))), {
+  const forecast = hosting.forecast
+  const forecastSettings = forecast && databaseSettings(forecast.connectionUrl, hosting.databaseCa)
+  const registerHtml = signedRegisterOptions(withoutWorksheet(withoutRehearsal(packaged('local-register/register.html')), forecast), {
+    forecast,
     label: 'Synthetic signed-owner edit-only rehearsal.',
   })
   const html = renderFavicon(registerHtml.replace('<title>', defaultFaviconLink + '\n<title>'), config.assets)
@@ -93,8 +98,18 @@ export function createHostedRegister(config) {
         if (path === '/' || path === '/index') return send(res, 200, html, 'text/html')
         const file = files.get(req.url)
         if (file) return send(res, 200, ...file)
+        if (forecast && req.url === '/saved-statement-closes') {
+          const result = await withDatabase(forecastSettings, db => db.readCandidateForecast(forecast))
+          return send(res, 200, result)
+        }
         if (path === '/register-state') {
           const params = new URLSearchParams(queryAt < 0 ? '' : req.url.slice(queryAt + 1))
+          if (forecast && params.size) {
+            const range = forecastRange(params, forecast)
+            if (!range) throw new ForecastRangeRefused()
+            const result = await withDatabase(forecastSettings, db => db.readCandidateForecast(forecast, range.statement, range.end))
+            return send(res, 200, result)
+          }
           if (params.size && (params.size !== 1 || !params.has('statement'))) {
             return send(res, 400, {error: 'Invalid register request.'})
           }
@@ -115,6 +130,9 @@ export function createHostedRegister(config) {
       if (req.url === '/scheduled') return send(res, 405, {error: 'Method not allowed.'})
       return send(res, 404, {error: 'Not found.'})
     } catch (error) {
+      if (error instanceof ForecastRangeRefused) {
+        return send(res, 400, {error: 'Invalid or unavailable forecast range.'})
+      }
       if (error.message === 'Invalid register database request.') {
         return send(res, 400, {error: 'Invalid register request.'})
       }

@@ -1,3 +1,10 @@
+type FixtureForecast = Readonly<{
+  connectionUrl: string;
+  account: 'fictional-checking';
+  firstClose: string;
+  lastDay: string;
+}>;
+
 type FixtureHosting = Readonly<{
   origin: string;
   issuer: string;
@@ -7,6 +14,7 @@ type FixtureHosting = Readonly<{
   expiresAt: number;
   editConnectionUrl: string;
   databaseCa: string;
+  forecast?: FixtureForecast;
 }>;
 
 export type ReleaseConfig = Readonly<{
@@ -51,10 +59,27 @@ function fixtureConnection(value: unknown): URL {
   return url;
 }
 
-function fixtureHosting(value: unknown, readConnection: unknown): FixtureHosting {
-  const settings = objectWithKeys(value, [
-    'origin', 'issuer', 'audience', 'kid', 'publicKey', 'expiresAt', 'editConnectionUrl', 'databaseCa',
+function fixtureForecast(value: unknown, read: URL, edit: URL): FixtureForecast {
+  const {connectionUrl, account, firstClose, lastDay} = objectWithKeys(value, [
+    'connectionUrl', 'account', 'firstClose', 'lastDay',
   ]);
+  const isDay = (day: unknown): day is string => {
+    if (typeof day !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    const time = Date.parse(day);
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === day;
+  };
+  if (typeof connectionUrl !== 'string' || account !== 'fictional-checking' ||
+      !isDay(firstClose) || !isDay(lastDay) || firstClose >= lastDay) invalid();
+  const forecast = fixtureConnection(connectionUrl);
+  if (forecast.host !== read.host || [read.username, edit.username].includes(forecast.username)) invalid();
+  return Object.freeze({connectionUrl, account, firstClose, lastDay});
+}
+
+function fixtureHosting(value: unknown, readConnection: unknown, forecastRead: boolean): FixtureHosting {
+  const fields = [
+    'origin', 'issuer', 'audience', 'kid', 'publicKey', 'expiresAt', 'editConnectionUrl', 'databaseCa',
+  ];
+  const settings = objectWithKeys(value, forecastRead ? [...fields, 'forecast'] : fields);
   const {origin, issuer, audience, kid, publicKey, expiresAt, editConnectionUrl, databaseCa} = settings;
   if (typeof origin !== 'string' || syntheticUrl(origin, 'https:').origin !== origin ||
       typeof issuer !== 'string' || syntheticUrl(issuer, 'https:').origin !== issuer ||
@@ -71,7 +96,9 @@ function fixtureHosting(value: unknown, readConnection: unknown): FixtureHosting
   const edit = fixtureConnection(editConnectionUrl);
   if (read.username === edit.username || read.host !== edit.host) invalid();
 
-  return Object.freeze({origin, issuer, audience, kid, publicKey, expiresAt, editConnectionUrl, databaseCa});
+  const forecast = forecastRead ? fixtureForecast(settings.forecast, read, edit) : undefined;
+  return Object.freeze({origin, issuer, audience, kid, publicKey, expiresAt, editConnectionUrl, databaseCa,
+    ...(forecast ? {forecast} : {})});
 }
 
 export function validateReleaseConfig(value: unknown, expectedTarget: string): ReleaseConfig {
@@ -83,7 +110,9 @@ export function validateReleaseConfig(value: unknown, expectedTarget: string): R
 
   const { connectionUrl } = objectWithKeys(document.database, ['connectionUrl']);
   if (typeof connectionUrl !== 'string') invalid();
-  const hosting = hosted ? fixtureHosting(document.fixtureHosting, connectionUrl) : undefined;
+  const { forecastRead } = objectWithKeys(document.features, ['forecastRead']);
+  if (typeof forecastRead !== 'boolean') invalid();
+  const hosting = hosted ? fixtureHosting(document.fixtureHosting, connectionUrl, forecastRead) : undefined;
   if (!hosted) {
     const connection = syntheticUrl(connectionUrl, 'postgresql:');
     if (connection.username !== 'finance_runtime' || !connection.password ||
@@ -101,9 +130,6 @@ export function validateReleaseConfig(value: unknown, expectedTarget: string): R
     if (favicon.username || favicon.password ||
         !/^\/[a-z0-9/-]+\.(?:ico|svg)$/.test(favicon.pathname)) invalid();
   }
-
-  const { forecastRead } = objectWithKeys(document.features, ['forecastRead']);
-  if (typeof forecastRead !== 'boolean' || (hosted && forecastRead)) invalid();
 
   return Object.freeze({
     database: Object.freeze({ connectionUrl }),

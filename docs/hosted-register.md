@@ -37,8 +37,8 @@ Schema version 1 continues to validate the checked-in bootstrap fixtures.
 Those fixtures cannot start this entry. For a disposable bundled run, a
 version 2 document fixes a synthetic owner subject, a reserved `.invalid`
 HTTPS origin and issuer, one expiring public verification key, the exact
-icon URL, and two distinct `easywind_candidate_*` logins to the same
-`easywind_synthetic` PostgreSQL TLS listener on `127.0.0.1`. The typed
+icon URL, and distinct `easywind_candidate_*` logins for reads and edits on
+the same `easywind_synthetic` PostgreSQL TLS listener on `127.0.0.1`. The typed
 bootstrap alone selects the stage and decrypts through a pipe during cold
 start. Use only the generated fixture identity at runtime. A signed
 assertion and exact Host are required on each request. Writes additionally
@@ -47,6 +47,19 @@ treats platform login and proxy headers as untrusted. The PostgreSQL
 driver opens a bounded transaction, proves role and logging settings on
 the selected backend, binds inputs, and closes the request's pool before
 the handler confirms the result.
+
+PER-129 enables the bounded approved-close range only when the encrypted
+fixture sets `features.forecastRead` to true and supplies
+`fixtureHosting.forecast` with a distinct `connectionUrl`, the
+`fictional-checking` account, and `firstClose` and `lastDay` dates matching
+the reviewed synthetic SQL wrapper. The capability login uses the same TLS
+listener and needs only database connect, public schema usage and execute on
+`candidate_forecast_snapshot(text,date,date,date,date)`. The signed
+`/saved-statement-closes` picker and `/register-state?statement=…&end=…`
+call that wrapper through one bound read-only transaction per request. The
+register uses the existing read-only range display. When the capability is
+absent, the picker and range are disabled and the fixed 2034 register is
+available.
 
 ## Evidence and remaining integration
 
@@ -61,19 +74,16 @@ HOSTED_TEST_CHROMIUM=/usr/bin/chromium node tests/hosted-register.mjs "$SCRATCH/
 The hosted harness builds the output, installs one freshly encrypted
 fixture in the artifact, and imports the handler named by the function
 manifest in a local HTTPS Node launcher. It checks admission, SVG MIME
-type, exact-cent state, browser edit, account isolation and restart. It
-uses separate restricted logins in a disposable PostgreSQL 18 container.
+type, exact-cent state, browser edit, account isolation and restart. It also
+checks the approved December close, outstanding and matched check effects,
+January rollover, read-only behavior and request teardown through Chromium.
+It uses separate restricted logins in a disposable PostgreSQL 18 container.
 The transcript records artifact and request results. The loopback launcher
 exercises the native Node entry and does not emulate Vercel's ingress.
 
-The default 2034 register projection and edits use the managed driver.
-Bounded approved-close range reads from #101 need a capability-scoped,
-bound transaction method on that driver. Statement import from #106 needs
-its signed preview/confirmation handlers connected to the #105 staging
-adapter with a separate scoped import login. Both routes are disabled in
-this slice. The fixture schema refuses the range feature flag and confines
-the database to loopback. A genuine hosted configuration and its grants
-are separate provisioning work. Vercel routing and raw-header fidelity,
+Signed statement import remains disabled pending PER-130. The SQL wrapper
+still uses the reviewed synthetic scope, with optional SQL changes tracked
+in PER-125 and actual account generalization in PER-126. Vercel routing and raw-header fidelity,
 upstream identity admission, runtime-only secret delivery, platform cold
 start, and Neon TLS and grants require separately authorized provider
 verification.
