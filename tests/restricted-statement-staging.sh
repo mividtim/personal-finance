@@ -17,11 +17,14 @@ probe() { pg -U import_probe "$@"; }
 app() { pg -U postgres "$@"; }
 owner -c 'SELECT version()'
 test "$(owner -c 'SHOW server_version_num')" = 180006
-for migration in db/00[1-6]*.sql; do owner < "$migration"; done
+for migration in db/00[1-9]*.sql; do owner < "$migration"; done
 owner -c 'CREATE ROLE postgres LOGIN NOINHERIT'
 owner < tests/restricted-pg18-role.sql
+owner < db/optional/candidate-scope.sql
 owner <<'SQL'
 CREATE ROLE import_probe LOGIN NOINHERIT;
+ALTER TABLE public.workbook_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.csv_period_batches ENABLE ROW LEVEL SECURITY;
 GRANT CONNECT ON DATABASE easywind_synthetic TO import_probe;
 GRANT USAGE ON SCHEMA public TO import_probe;
 ALTER ROLE import_probe SET log_statement = 'none';
@@ -38,6 +41,8 @@ INSERT INTO checkpoints VALUES
   ('fictional-checking','2034-02-28',9007199254740993,false),
   ('fictional-checking','2034-04-30',42,false),
   ('other','2034-02-28',9007199254740993,false);
+INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+  VALUES ('import_probe','import','fictional-checking','2034-01-01','2034-12-31');
 SQL
 app_rights() {
   app <<'SQL'
@@ -83,13 +88,16 @@ owner < db/optional/candidate-statement-import.sql
 test "$(probe -c 'SELECT session_user = current_user AND session_user = $$import_probe$$')" = t
 test "$(owner -c "SELECT NOT rolcanlogin AND NOT rolbypassrls AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT EXISTS (SELECT FROM pg_auth_members WHERE roleid=pg_roles.oid OR member=pg_roles.oid) FROM pg_roles WHERE rolname='easywind_csv_period_definer'")" = t
 rows='[[2,"2034-03-01","fictional-checking","PER109_CANARY_CREDIT","53"],[4,"2034-03-31","fictional-checking","PER109_CANARY_DEBIT","-3"]]'
-stage() {
-  probe -v "batch=$1" -v "start=$2" -v "end=$3" -v "opening=$4" -v "closing=$5" -v "rows=$6" <<'SQL'
+stage_as() {
+  local login=$1
+  shift
+  pg -U "$login" -v "batch=$1" -v "start=$2" -v "end=$3" -v "opening=$4" -v "closing=$5" -v "rows=$6" <<'SQL'
 SELECT public.candidate_stage_csv_period($1,$2,$3,$4,$5,$6)
 \bind :batch :start :end :opening :closing :rows
 \g
 SQL
 }
+stage() { stage_as import_probe "$@"; }
 march() { stage "$1" 2034-03-01 2034-03-31 9007199254740993 "$2" "$3"; }
 clean_log() {
   if grep -Fq 'PER109_CANARY_' "$@"; then echo 'Synthetic marker leaked' >&2; exit 1; fi
@@ -186,3 +194,79 @@ docker logs "$container" >"$work/server" 2>&1
 grep -Fq 'Candidate statement import conflict' "$work/server"
 clean_log "$work/server"
 echo 'Restricted login, app isolation, exact-cent import, replay, refusals, late rollback and log canaries passed.'
+
+# Exercise two separately provisioned sessions using disjoint non-fixture windows.
+owner <<'SQL'
+CREATE ROLE import_river LOGIN NOINHERIT;
+CREATE ROLE import_harbor LOGIN NOINHERIT;
+CREATE ROLE import_absent LOGIN NOINHERIT;
+GRANT CONNECT ON DATABASE easywind_synthetic TO import_river, import_harbor, import_absent;
+GRANT USAGE ON SCHEMA public TO import_river, import_harbor, import_absent;
+GRANT EXECUTE ON FUNCTION public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)
+  TO import_river, import_harbor, import_absent;
+ALTER DATABASE easywind_synthetic SET log_statement = 'none';
+ALTER DATABASE easywind_synthetic SET log_duration = 'off';
+ALTER DATABASE easywind_synthetic SET log_min_duration_statement = '-1';
+ALTER DATABASE easywind_synthetic SET log_min_duration_sample = '-1';
+ALTER DATABASE easywind_synthetic SET log_transaction_sample_rate = '0';
+ALTER DATABASE easywind_synthetic SET log_parameter_max_length = '0';
+ALTER DATABASE easywind_synthetic SET log_parameter_max_length_on_error = '0';
+ALTER DATABASE easywind_synthetic SET log_error_verbosity = 'terse';
+ALTER DATABASE easywind_synthetic SET log_min_error_statement = 'panic';
+INSERT INTO accounts VALUES ('synthetic-river','USD'), ('synthetic-harbor','USD');
+INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day) VALUES
+  ('import_river','import','synthetic-river','2041-03-31','2041-06-15'),
+  ('import_harbor','import','synthetic-harbor','2052-06-01','2052-07-31');
+INSERT INTO checkpoints VALUES
+  ('synthetic-river','2041-03-30',9007199254740993,false),
+  ('synthetic-river','2054-01-01',9007199254741000,false),
+  ('synthetic-harbor','2052-05-31',200,false),
+  ('synthetic-harbor','2054-01-01',300,false);
+SELECT approve_statement_close('synthetic-river','2054-01-02','2054-01-02','test','later',9007199254741000);
+SELECT approve_statement_close('synthetic-harbor','2054-01-02','2054-01-02','test','other',300);
+SQL
+river_rows='[[2,"2041-04-01","synthetic-river","PER109_CANARY_RIVER","7"]]'
+harbor_rows='[[2,"2052-06-01","synthetic-harbor","PER109_CANARY_HARBOR","-3"]]'
+river() { stage_as "$1" bounded 2041-03-31 2041-05-31 9007199254740993 9007199254741000 "$2"; }
+before=$(snapshot)
+refuse 'Candidate statement import unavailable' river import_absent "$river_rows"
+refuse 'Candidate statement import rejected' river import_harbor "$river_rows"
+refuse 'Candidate statement import rejected' river import_river "${river_rows//synthetic-river/synthetic-harbor}"
+refuse 'Candidate statement import rejected' stage_as import_river bounded 2041-03-31 2041-06-01 \
+  9007199254740993 9007199254741000 "$river_rows"
+refuse 'Candidate statement import rejected' stage_as import_river bounded 2041-03-30 2041-05-30 \
+  9007199254740993 9007199254741000 "$river_rows"
+owner -c 'ALTER TABLE public.csv_period_batches DISABLE ROW LEVEL SECURITY'
+refuse 'Candidate statement import unavailable' river import_river "$river_rows"
+owner -c 'ALTER TABLE public.csv_period_batches ENABLE ROW LEVEL SECURITY'
+owner -c 'ALTER POLICY candidate_statement_import ON public.csv_period_batches WITH CHECK (true)'
+refuse 'Candidate statement import unavailable' river import_river "$river_rows"
+owner -c "ALTER POLICY candidate_statement_import ON public.csv_period_batches WITH CHECK (
+  easywind_scope.allows('import', account, period_start) AND easywind_scope.allows('import', account, period_end))"
+owner -c 'DROP POLICY candidate_statement_import ON public.csv_period_batches'
+refuse 'Candidate statement import unavailable' river import_river "$river_rows"
+owner -c "CREATE POLICY candidate_statement_import ON public.csv_period_batches TO easywind_csv_period_definer
+  USING (easywind_scope.allows('import', account)) WITH CHECK (
+  easywind_scope.allows('import', account, period_start) AND easywind_scope.allows('import', account, period_end))"
+test "$(snapshot)" = "$before"
+
+test "$(river import_river "$river_rows")" = accepted
+test "$(owner -c "SELECT account,needs_review FROM checkpoints WHERE through_day='2054-01-02' ORDER BY account")" = $'synthetic-harbor|f\nsynthetic-river|t'
+test "$(stage_as import_harbor bounded 2052-06-01 2052-07-31 200 197 "$harbor_rows")" = accepted
+test "$(owner -c "SELECT account,closing FROM csv_period_batches WHERE batch_key='bounded' ORDER BY account")" = $'synthetic-harbor|197\nsynthetic-river|9007199254741000'
+before=$(snapshot)
+test "$(river import_river "$river_rows")" = replayed
+test "$(stage_as import_harbor bounded 2052-06-01 2052-07-31 200 197 "$harbor_rows")" = replayed
+test "$(snapshot)" = "$before"
+
+# Construct oversized inputs within the disposable DB to avoid shell argument limits.
+refuse 'Candidate statement import rejected' pg -U import_river -c "
+  SELECT candidate_stage_csv_period('limit','2041-04-01','2041-05-31',0,0,
+    (SELECT jsonb_agg(i) FROM generate_series(1,401) i))"
+refuse 'Candidate statement import rejected' pg -U import_river -c "
+  SELECT candidate_stage_csv_period('limit','2041-04-01','2041-05-31',0,0,
+    jsonb_build_array(repeat('PER109_CANARY_SIZE',17000)))"
+test "$(snapshot)" = "$before"
+docker logs "$container" >"$work/server" 2>&1
+clean_log "$work/server"
+echo 'Two non-fixture import scopes verified on fresh sessions. Missing scope, RLS drift, disabled RLS, input limits and denied state preservation passed.'
