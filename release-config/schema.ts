@@ -37,6 +37,7 @@ export type PublicRegisterScope = Readonly<{
 type HostedLogin = Readonly<{host: string; port: string; database: string; user: string; password: string}>;
 type HostedProfile = Readonly<{
   account: string;
+  ledgerIncarnation: string;
   publicProfile: PublicRegisterScope & {edit: DateBounds; forecast: ForecastBounds};
   databaseCa: string;
   read: HostedLogin;
@@ -197,15 +198,17 @@ function dayLimit(value: unknown, maximum: number): number {
 
 function configuredHosting(value: unknown, readUrl: string): HostedProfile {
   const hasImport = typeof value === 'object' && value !== null && Object.hasOwn(value, 'statementImport');
-  const fields = ['account', 'accountId', 'displayLabel', 'currency', 'reserveCents', 'register', 'edit',
+  const fields = ['account', 'ledgerIncarnation', 'accountId', 'displayLabel', 'currency', 'reserveCents', 'register', 'edit',
     'forecast', 'databaseCa', 'editConnectionUrl', 'access'];
-  const {account, accountId, displayLabel, currency, reserveCents, register, edit: editDates,
+  const {account, ledgerIncarnation, accountId, displayLabel, currency, reserveCents, register, edit: editDates,
     forecast, databaseCa, editConnectionUrl, access, statementImport} =
     objectWithKeys(value, hasImport ? [...fields, 'statementImport'] : fields);
   if (typeof account !== 'string' || !/^[^\s\p{Cc}\p{Cf}\p{Cs}]{1,512}$/u.test(account) ||
       currency !== 'USD' || typeof reserveCents !== 'string' || !/^(?:0|[1-9]\d{0,18})$/.test(reserveCents) ||
       BigInt(reserveCents) > 9223372036854775807n) invalid();
   if (accountId === account || displayLabel === account) invalid();
+  if (typeof ledgerIncarnation !== 'string' || ledgerIncarnation.length !== 36 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ledgerIncarnation)) invalid();
   const hasIssuerCa = typeof access === 'object' && access !== null && Object.hasOwn(access, 'issuerCa');
   const accessFields = ['host', 'origin', 'issuer', 'audience'];
   const {host, origin, issuer, audience, issuerCa} =
@@ -245,7 +248,7 @@ function configuredHosting(value: unknown, readUrl: string): HostedProfile {
     statementImport: importBounds,
   });
   return Object.freeze({
-    account, publicProfile, databaseCa: certificate(databaseCa), read, edit, forecast: forecastLogin,
+    account, ledgerIncarnation, publicProfile, databaseCa: certificate(databaseCa), read, edit, forecast: forecastLogin,
     ...(importLogin ? {statementImport: importLogin} : {}),
     host, origin: writeOrigin, issuer: pinnedIssuer, audience,
     ...(hasIssuerCa ? {issuerCa: certificate(issuerCa)} : {}),
