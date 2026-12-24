@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process'
 import {copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs'
 import {dirname, join, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {assets} from './assets.mjs'
+import {assets, statementImportAssets, statementImportRoutes} from './assets.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sopsDigest = '14e2e1ba3bef31e74b70cf0b674f6443c80f6c5f3df15d05ffc57c34851b4998'
@@ -30,10 +30,11 @@ function copy(file) {
 for (const file of [
   'package.json', 'package-lock.json', 'hosted/entry.mjs', 'hosted/assets.mjs', 'local-register/register.html',
   'local-register/signed-register-html.mjs', 'local-register/candidate-forecast.mjs',
+  'local-register/candidate-statement-import.mjs', 'web/csv-parser.js',
   'local-register/candidate-config.mjs', 'src/favicon.ts', 'src/server/hosted-register.mjs',
   'src/server/hosted-admission.mjs', 'src/server/register-postgres.mjs', 'src/auth/access-owner.mjs',
   'release-config/schema.ts', 'release-config/bootstrap.mjs',
-  ...[...assets.values()].map(([file]) => file),
+  ...[...assets.values(), ...statementImportAssets.values()].map(([file]) => file),
 ]) copy(file)
 const configs = readdirSync(join(root, 'config')).filter(file => /^[a-z]+\.sops\.json$/.test(file))
 function encrypted(value) {
@@ -69,7 +70,8 @@ writeFileSync(join(output, 'config.json'), JSON.stringify({
   version: 3,
   routes: [{src: '^/$', dest: '/index'}],
 }, null, 2) + '\n')
-for (const route of ['/register-state', '/saved-statement-closes', '/scheduled', ...assets.keys()]) {
+for (const route of ['/register-state', '/saved-statement-closes', '/scheduled', ...assets.keys(),
+  ...statementImportAssets.keys(), ...statementImportRoutes]) {
   const alias = join(functions, route.slice(1) + '.func')
   mkdirSync(dirname(alias), {recursive: true})
   symlinkSync(relative(dirname(alias), target), alias, 'dir')

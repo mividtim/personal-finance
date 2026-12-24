@@ -15,11 +15,14 @@ const database = 'easywind_synthetic'
 const reader = 'easywind_candidate_read'
 const editor = 'easywind_candidate_edit'
 const forecaster = 'easywind_candidate_forecast'
+const importer = 'easywind_candidate_import'
+const importCapability = 'public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)'
 const capability = 'public.candidate_forecast_snapshot(text,date,date,date,date)'
 const random = () => randomBytes(20).toString('hex')
 const readPassword = random()
 const editPassword = random()
 const forecastPassword = random()
+const importPassword = random()
 const adminPassword = random()
 const root = resolve(process.env.HOSTED_TEST_SCRATCH ?? tmpdir())
 const dir = mkdtempSync(join(root, 'per-115-'))
@@ -38,6 +41,7 @@ const icon = '/icons/easy-wind-preview-v1.svg'
 const secretMemo = 'Synthetic edit ' + random()
 const privatePosting = 'Raw posting ' + random()
 const privateSource = 'private-source-' + random()
+const statementMemo = 'Synthetic statement ' + random()
 const otherMemo = 'Other account ' + random()
 let stage = 'initialization', container, app, browser, origin, port, identity
 let appOutput = ''
@@ -53,7 +57,7 @@ const admin = sql => docker(['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON
 const pass = detail => process.stdout.write('PASS ' + detail + '\n')
 const source = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 const activityClosed = () => assert.equal(admin(`SELECT count(*) FROM pg_stat_activity
-  WHERE usename IN ('${reader}', '${editor}', '${forecaster}');`), '0')
+  WHERE usename IN ('${reader}', '${editor}', '${forecaster}', '${importer}');`), '0')
 const dataSnapshot = () => admin([
   'accounts', 'checkpoints', 'transfers', 'workbook_entries', 'scheduled_entries', 'scheduled_create_receipts',
   'statement_close_provenance', 'check_intent', 'check_observation', 'csv_period_batches',
@@ -129,7 +133,8 @@ try {
   const packagedSops = join(fn, 'release-config/bin/sops')
   assert.ok(statSync(packagedSops).mode & 0o111)
   assert.equal(command(packagedSops, ['--version']).split('\n')[0], 'sops 3.12.2')
-  for (const path of ['register-state', 'saved-statement-closes', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1)]) {
+  for (const path of ['register-state', 'saved-statement-closes', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1),
+    'statement-import', 'candidate-statement-import.js', 'statement-import/preview', 'statement-import/confirm']) {
     assert.equal(realpathSync(join(output, 'functions', path + '.func')), fn)
   }
   const configDir = join(fn, 'config')
@@ -159,7 +164,7 @@ try {
     await delay(250)
   }
   for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf',
-    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster].join(',') +
+    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster, importer].join(',') +
     ' all scram-sha-256\nhost all all all reject\n']]) {
     docker(['exec', '-i', '-u', 'postgres', container, 'sh', '-c',
       'umask 077; cat > "$PGDATA/' + name + '"'], contents)
@@ -179,11 +184,12 @@ try {
     CREATE ROLE ${reader} LOGIN NOINHERIT PASSWORD '${readPassword}';
     CREATE ROLE ${editor} LOGIN NOINHERIT PASSWORD '${editPassword}';
     CREATE ROLE ${forecaster} LOGIN NOINHERIT PASSWORD '${forecastPassword}';
+    CREATE ROLE ${importer} LOGIN NOINHERIT PASSWORD '${importPassword}';
   `)
   admin(source('tests/restricted-pg18-role.sql').replace(/\bpostgres\b/g, editor))
   admin(`
-    GRANT CONNECT ON DATABASE ${database} TO ${reader},${forecaster};
-    GRANT USAGE ON SCHEMA public TO ${reader},${forecaster};
+    GRANT CONNECT ON DATABASE ${database} TO ${reader},${forecaster},${importer};
+    GRANT USAGE ON SCHEMA public TO ${reader},${forecaster},${importer};
     GRANT EXECUTE ON FUNCTION read_scheduled_entries(text),read_statement_closes(text),read_check_cutoff(text,date,date) TO ${reader};
     GRANT SELECT ON scheduled_entries,checkpoints,statement_close_provenance TO ${reader};
     ALTER POLICY fixture_schedule ON scheduled_entries TO ${reader},${editor};
@@ -191,7 +197,7 @@ try {
     ALTER POLICY fixture_close ON statement_close_provenance TO ${reader};
     REVOKE EXECUTE ON FUNCTION read_scheduled_entries(text),read_statement_closes(text),read_check_cutoff(text,date,date) FROM ${editor};
     REVOKE SELECT ON checkpoints,statement_close_provenance FROM ${editor};
-    ${[reader, editor, forecaster].flatMap(role => loginSettings.map(setting =>
+    ${[reader, editor, forecaster, importer].flatMap(role => loginSettings.map(setting =>
       'ALTER ROLE ' + role + ' IN DATABASE ' + database + ' SET ' + setting + ';')).join('\n')}
   `)
   assert.equal(admin(`SELECT
@@ -451,6 +457,8 @@ try {
     await expectError(path, 403, null, {headers: {Host: 'wrong.fixture.invalid', 'X-Forwarded-Host': new URL(origin).host}})
   }
   await expectError('/statement-import', 404, {error: 'Not found.'})
+  await expectError('/candidate-statement-import.js', 404, {error: 'Not found.'})
+  assert.equal(await rangePage.getByRole('link', {name: 'Import a fictional statement'}).count(), 0)
   for (const path of ['/statement-import/preview', '/statement-import/confirm']) {
     await expectError(path, 404, {error: 'Not found.'}, {...write, method: 'POST'})
   }
@@ -500,14 +508,219 @@ try {
   activityClosed()
   pass('Jan 8 match replaces the Jan 5 estimate exactly once. Jan 31 approved 95000 stays 95000 in February after reload. Table rows and xmin unchanged, all sessions closed')
 
+  stage = 'signed import configuration and execute-only TLS role'
+  await rangePage.close()
+  await stop()
+  const importConnection = {connectionUrl: db(importer, importPassword)}
+  for (const bad of [
+    null, {connectionUrl: importConnection.connectionUrl, account: 'fictional-other'},
+    ...[db(reader, readPassword), db(editor, editPassword), forecast.connectionUrl,
+      importConnection.connectionUrl.replace('127.0.0.1', 'database.fixture.invalid'),
+      importConnection.connectionUrl.replace(/:\d+\//, ':1/'),
+    ].map(connectionUrl => ({connectionUrl})),
+  ]) {
+    config.fixtureHosting.statementImport = bad
+    installFixture()
+    await checkBoot(stageFile, identity, false)
+  }
+  config.features.forecastRead = false
+  delete config.fixtureHosting.forecast
+  config.fixtureHosting.statementImport = importConnection
+  installFixture()
+  await checkBoot(stageFile, identity, false)
+  config.features.forecastRead = true
+  config.fixtureHosting.forecast = forecast
+  installFixture()
+
+  admin(source('db/optional/candidate-statement-import.sql'))
+  admin("INSERT INTO checkpoints (account,through_day,balance) VALUES ('fictional-checking','2034-02-26',237500);")
+  admin("SELECT create_scheduled_entry('fictional-checking','demo-bank-fee','2034-04-01',1,'Fictional bank fee',-11);")
+  const grant = 'GRANT EXECUTE ON FUNCTION ' + importCapability + ' TO ' + importer + ';'
+  admin(grant)
+  assert.equal(admin("SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND has_function_privilege('" +
+    importer + "', oid, 'EXECUTE');"), 'candidate_stage_csv_period')
+  for (const role of [reader, editor, forecaster, importer]) {
+    assert.equal(admin("SELECT NOT has_any_column_privilege('" + role + "', 'public.workbook_entries', 'SELECT,INSERT,UPDATE,REFERENCES')" +
+      " AND NOT has_table_privilege('" + role + "', 'public.postings', 'SELECT,INSERT,UPDATE,DELETE')" +
+      " AND NOT has_function_privilege('" + role + "', 'public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)', 'EXECUTE')" +
+      " AND NOT has_function_privilege('" + role + "', 'public.approve_statement_close(text,date,date,text,text,numeric)', 'EXECUTE')" +
+      " AND has_function_privilege('" + role + "', '" + importCapability + "', 'EXECUTE') = " + (role === importer) + ';'), 't')
+  }
+  assert.equal(admin("SELECT NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace" +
+    " AND relkind IN ('r','v') AND (has_any_column_privilege('" + importer + "', oid, 'SELECT,INSERT,UPDATE,REFERENCES')" +
+    " OR has_table_privilege('" + importer + "', oid, 'DELETE,TRUNCATE,TRIGGER,MAINTAIN')));"), 't')
+  await checkBoot(stageFile, identity)
+  pass('Import requires forecast and a fourth distinct restricted login on the same TLS endpoint. Only importer can execute staging, and no runtime role can read raw postings or execute native staging or approval')
+
+  stage = 'read-only Chromium preview and native admission'
+  const importPage = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
+  assert.equal((await importPage.goto(origin + '/')).status(), 200)
+  await importPage.getByRole('link', {name: 'Import a fictional statement'}).click()
+  await importPage.waitForURL(origin + '/statement-import')
+  assert.equal(await importPage.evaluate(() => window.isSecureContext), true)
+  const csv = rows => ['date,account,description,amount', ...rows].join('\r\n')
+  const firstRows = [
+    '2034-02-27,fictional-checking,"Cedar\'s ""demo"" reimbursement – ' + statementMemo + '",+325.00',
+    '2034-02-28,fictional-checking,Demo groceries,-105.50',
+    '2034-03-01,fictional-checking,Demo transit pass,-44.50',
+  ]
+  const first = {batch: 'hosted-cedar-first', start: '2034-02-27', end: '2034-03-01',
+    opening: '2375.00', closing: '2550.00', csv: csv(firstRows)}
+  const second = {batch: 'hosted-cedar-second', start: '2034-03-02', end: '2034-03-31',
+    opening: '2550.00', closing: '2800.01', csv: csv([
+      '2034-03-02,fictional-checking,Demo payroll,+400.00',
+      '2034-03-15,fictional-checking,Demo groceries,-125.01',
+      '2034-03-31,fictional-checking,Demo transit pass,-24.98',
+    ])}
+  const importPath = action => '/statement-import/' + action
+  const upload = (data, headers) => ({method: 'POST',
+    headers: {Origin: origin, 'Content-Type': 'application/json', ...headers}, data: JSON.stringify(data)})
+  const sendImport = (action, data) => call(importPath(action), upload(data))
+  async function reviewed(data) {
+    const response = await sendImport('preview', data)
+    assert.equal(response.status, 200)
+    const {preview} = JSON.parse(response.body)
+    assert.match(preview, /^[0-9a-f]{64}$/)
+    return {...data, preview}
+  }
+  const confirm = importPage.getByRole('button', {name: 'Confirm statement import'})
+  const previewButton = importPage.getByRole('button', {name: 'Preview statement'})
+  const expectStatus = expected => importPage.waitForFunction(text =>
+    document.querySelector('#import-status').textContent === text, expected, {timeout: 10_000})
+  async function fillImport(data) {
+    for (const [name, value] of Object.entries(data)) {
+      await importPage.locator('#statement [name=' + name + ']').fill(value)
+    }
+  }
+  const initialImport = dataSnapshot()
+  assert.ok(await confirm.isDisabled())
+  admin('ALTER ROLE ' + importer + ' IN DATABASE ' + database + ' SET log_min_error_statement = error;')
+  await fillImport(first)
+  await previewButton.click()
+  await expectStatus('3 rows reconcile to $2,550.00. Nothing saved.')
+  assert.deepEqual(await importPage.locator('#import-rows tbody tr').allTextContents(), [
+    '2034-02-27Cedar\'s "demo" reimbursement – ' + statementMemo + '$325.00',
+    '2034-02-28Demo groceries-$105.50', '2034-03-01Demo transit pass-$44.50',
+  ])
+  const firstReview = await reviewed(first)
+  await expectError(importPath('confirm'), 503, null, upload(firstReview))
+  assert.equal(dataSnapshot(), initialImport)
+  activityClosed()
+  admin('ALTER ROLE ' + importer + ' IN DATABASE ' + database + ' SET log_min_error_statement = panic;')
+  for (const action of ['preview', 'confirm']) {
+    for (const headers of [
+      {Origin: ''}, {Origin: 'https://other.fixture.invalid'}, {Origin: [origin, origin]},
+      {Host: 'other.fixture.invalid', 'X-Forwarded-Host': new URL(origin).host},
+      {[header]: 'invalid'}, {[header]: owner.slice(0, -8) + 'invalidX'}, {[header]: [owner, owner]},
+      {[header]: assertion('synthetic:other')}, {'Content-Type': 'text/plain'},
+    ]) await expectError(importPath(action), 403, null, upload(firstReview, headers))
+    await expectError(importPath(action), 403, null, {...upload(firstReview), authenticated: false})
+    await expectError(importPath(action), 403, null, {method: 'POST', headers: {'Content-Type': 'application/json'}})
+  }
+  for (const path of ['/statement-import', '/candidate-statement-import.js']) {
+    await expectError(path, 403, null, {authenticated: false})
+  }
+  assert.equal(dataSnapshot(), initialImport)
+  pass('Secure Chromium preview renders three rows and 255000 cents even while the DB logging gate blocks confirm. Full row/xmin snapshot unchanged. Host, Origin, signature, identity and JSON refusals return 403')
+
+  stage = 'statement input refusals and atomic rollback'
+  for (const invalid of [
+    {...first, opening: '2375.001'}, {...first, account: 'fictional-other'}, {...first, start: '2034-02-30'},
+    {...first, start: '2033-12-31'}, {...first, end: '2034-02-28'}, {...first, end: '2034-05-01'},
+    {...first, csv: csv(firstRows.map(row => row.replace('fictional-checking', 'fictional-other')))},
+    {...first, csv: csv([...firstRows, '2034-03-01,fictional-other,Wrong account,+1.00'])},
+    {...first, csv: csv([...firstRows, firstRows[0]])}, {...first, csv: 'x'.repeat(262145)},
+  ]) await expectError(importPath('preview'), 400, null, upload(invalid))
+  await expectError(importPath('preview'), 400, null, {...upload(first), data: '{"broken":'})
+  await expectError(importPath('preview'), 422, null, upload({...first, closing: '2550.01'}))
+  await expectError(importPath('confirm'), 400, null, upload(first))
+  await expectError(importPath('confirm'), 400, null, upload({...firstReview, batch: 'changed-batch'}))
+  const secondReview = await reviewed(second)
+  await expectError(importPath('confirm'), 422, null, upload(secondReview))
+  admin("CREATE FUNCTION fixture_reject_close() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+    "RAISE EXCEPTION 'Synthetic forced failure'; END $$; CREATE TRIGGER fixture_reject_close BEFORE INSERT ON" +
+    " statement_close_provenance FOR EACH ROW EXECUTE FUNCTION fixture_reject_close();")
+  await expectError(importPath('confirm'), 503, null, upload(firstReview))
+  assert.equal(dataSnapshot(), initialImport)
+  activityClosed()
+  admin('DROP TRIGGER fixture_reject_close ON statement_close_provenance; DROP FUNCTION fixture_reject_close();')
+  pass('Invalid, mixed, duplicate, mismatched scope and stale confirmation refused. Missing prior close returns 422. Failure at close approval rolls back all rows and closes the session')
+
+  stage = 'two statements and persisted managed forecast'
+  const untouched = () => admin([
+    'accounts', 'transfers', 'scheduled_entries', 'scheduled_create_receipts', 'check_intent', 'check_observation',
+  ].map(table => 'SELECT row_to_json(t)::text || t.xmin::text FROM ' + table + ' t ORDER BY 1;').join('\n') + [
+    'workbook_entries', 'checkpoints', 'statement_close_provenance', 'csv_period_batches',
+  ].map((table, index) => "\nSELECT row_to_json(t)::text || t.xmin::text FROM " + table + " t WHERE account <> 'fictional-checking'" +
+    " OR " + ['effective', 'through_day', 'period_end', 'period_end'][index] + " < '2034-02-27' ORDER BY 1;").join(''))
+  const scopedBefore = untouched()
+  await importPage.getByLabel('Statement reference').fill('changed')
+  assert.ok(await confirm.isDisabled())
+  await fillImport(first)
+  await previewButton.click()
+  await expectStatus('3 rows reconcile to $2,550.00. Nothing saved.')
+  await confirm.click()
+  await expectStatus('Statement postings and close saved.')
+  activityClosed()
+  const afterFirst = dataSnapshot()
+  assert.deepEqual(JSON.parse((await sendImport('confirm', firstReview)).body), {result: 'replayed', end: first.end})
+  for (const conflict of [{...first, batch: 'overlapping-period'}, {...first, csv: first.csv.replace('Demo groceries', 'Changed groceries')}]) {
+    await expectError(importPath('confirm'), 409, null, upload(await reviewed(conflict)))
+  }
+  assert.equal(dataSnapshot(), afterFirst)
+  await fillImport(second)
+  await previewButton.click()
+  await expectStatus('3 rows reconcile to $2,800.01. Nothing saved.')
+  assert.equal(dataSnapshot(), afterFirst)
+  const concurrent = await Promise.all([sendImport('confirm', secondReview), sendImport('confirm', secondReview)])
+  assert.deepEqual(concurrent.map(response => response.status), [200, 200])
+  assert.deepEqual(concurrent.map(response => JSON.parse(response.body).result).sort(), ['accepted', 'replayed'])
+  assert.equal(admin("SELECT string_agg(period_end || '=' || approved_balance,',' ORDER BY period_end)" +
+    " FROM statement_close_provenance WHERE account = 'fictional-checking' AND source = 'csv-period-v1';"),
+  '2034-03-01=255000,2034-03-31=280001')
+  assert.equal(admin("SELECT string_agg(delta::text,',' ORDER BY effective) FROM postings WHERE account = 'fictional-checking'" +
+    " AND effective BETWEEN '2034-02-27' AND '2034-03-31';"), '32500,-10550,-4450,40000,-12501,-2498')
+  assert.equal(admin("SELECT count(*) FROM csv_period_batches WHERE account = 'fictional-checking';"), '2')
+  assert.equal(untouched(), scopedBefore)
+  assert.equal(admin("SELECT count(*) FROM checkpoints WHERE account = 'fictional-checking' AND needs_review" +
+    " AND through_day IN ('2034-12-31','2035-01-31');"), '2')
+  pass('Explicit confirmation saves 255000 and 280001 cent closes, six exact postings and two receipts. Parallel confirm accepts once and replays once. Earlier and unrelated data preserved; native invalidation flags the later closes')
+  stage = 'confirmed replay and follow saved-close link after restart'
+  await confirm.click()
+  await expectStatus('This statement was already saved.')
+  const savedLink = importPage.getByRole('link', {name: 'Open the forecast from this saved close'})
+  const savedHref = await savedLink.getAttribute('href')
+  const afterSecond = dataSnapshot()
+  await stop()
+  await checkBoot(stageFile, identity)
+  assert.equal((await importPage.goto(origin + savedHref)).status(), 200)
+  await importPage.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending $2,799.90 · Low $2,799.90'),
+    undefined, {timeout: 10_000})
+  assert.match(await importPage.locator('#opening-status').textContent(), /Opening \$2,800\.01.*Forecast starts 2034-04-01/)
+  const freshRange = await call(ranged('2034-04-01', second.end))
+  assert.equal(freshRange.status, 200)
+  assert.deepEqual(JSON.parse(freshRange.body), {entries: [
+    {id: 'demo-bank-fee', date: '2034-04-01', delta: '-11', position: '1', description: 'Fictional bank fee'},
+  ], checks: [], needsReview: false, closes: [{date: second.end, balance: '280001'}]})
+  assert.deepEqual(JSON.parse((await sendImport('confirm', secondReview)).body), {result: 'replayed', end: second.end})
+  admin('REVOKE EXECUTE ON FUNCTION ' + importCapability + ' FROM ' + importer + ';')
+  await expectError(importPath('confirm'), 503, null, upload(secondReview))
+  assert.equal(dataSnapshot(), afterSecond)
+  activityClosed()
+  pass('Fresh process forecasts 279990 cents after an 11-cent debit before any replay. Grant revocation refuses confirmation and all sessions close')
+
   stage = 'raw response, artifact and log canaries'
   const privateBytes = [privatePosting, privateSource, otherMemo, 'unrelated-credit']
   assert.ok(privateBytes.every(value => ![outstanding, matched, included].some(response => response.body.includes(value))))
-  const forbiddenBytes = [readPassword, editPassword, forecastPassword, adminPassword, identity, owner, secretMemo, ...privateBytes]
+  const forbiddenBytes = [readPassword, editPassword, forecastPassword, importPassword, adminPassword, identity, owner,
+    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes]
   const dbLogs = spawnSync('docker', ['logs', container], {encoding: 'utf8', timeout: 10_000})
   assert.equal(dbLogs.status, 0)
   const logs = appOutput + dbLogs.stdout + dbLogs.stderr
-  assert.ok(forbiddenBytes.every(value => !logs.includes(value)))
+  stage = 'Node and PostgreSQL log canaries'
+  assert.ok([...forbiddenBytes, 'csv-period-v1'].every(value => !logs.includes(value)))
+  assert.doesNotMatch(logs, /SELECT public\.candidate_stage_csv_period\(/)
+  stage = 'package artifact canaries'
   for (const entry of readdirSync(fn, {recursive: true, withFileTypes: true})) {
     if (entry.isFile()) {
       const bytes = readFileSync(join(entry.parentPath, entry.name))

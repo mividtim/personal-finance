@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { Script, createContext } from 'node:vm'
 import { calendarDay } from './candidate-config.mjs'
 
@@ -38,8 +38,23 @@ async function importBody(req) {
   }
 }
 
-export async function createStatementImport(runBoundImport) {
-  const parser = await readFile(new URL('../web/csv-parser.js', import.meta.url), 'utf8')
+export function createPsqlStatementImport(runBoundImport) {
+  return createStatementImport(async data => {
+    const payload = JSON.stringify({batch:data.batch, start:data.startDay, end:data.endDay,
+      opening:data.statedOpen, closing:data.statedClose, rows:data.normalizedRows})
+    try {
+      return (await runBoundImport(statement, Buffer.from(payload).toString('base64'))).trim()
+    } catch (error) {
+      const sqlstate = /(?:^|: )ERROR:[ \t]+([0-9A-Z]{5})[ \t]*\r?$/m.exec(error.stderr ?? '')?.[1]
+      if (sqlstate === '23505') return 'conflict'
+      if (sqlstate === '22023') return 'rejected'
+      throw error
+    }
+  })
+}
+
+export function createStatementImport(stageStatementPeriod) {
+  const parser = readFileSync(new URL('../web/csv-parser.js', import.meta.url), 'utf8')
   const parse = new Script(parser + '\npreviewCsv(csv)')
 
   return async (req, send, confirm) => {
@@ -78,14 +93,13 @@ export async function createStatementImport(runBoundImport) {
     }
     if (data.preview !== preview) return send(400, {error:'Preview this statement again before confirming.'})
     try {
-      const result = (await runBoundImport(statement, Buffer.from(payload).toString('base64'))).trim()
+      const result = await stageStatementPeriod({batch, startDay:start, endDay:end,
+        statedOpen:String(opening), statedClose:String(closing), normalizedRows:rows})
       if (result === 'accepted' || result === 'replayed') return send(200, {result, end})
-    } catch (error) {
-      const sqlstate = /(?:^|: )ERROR:[ \t]+([0-9A-Z]{5})[ \t]*\r?$/m.exec(error.stderr ?? '')?.[1]
-      if (sqlstate === '23505') {
-        return send(409, {error:'The statement period or reference is already in use.'})
-      }
-      if (sqlstate === '22023') return send(422, invalid)
+      if (result === 'conflict') return send(409, {error:'The statement period or reference is already in use.'})
+      if (result === 'rejected') return send(422, invalid)
+    } catch {
+      // Report an uncertain result without exposing transport or database details.
     }
     return send(503, {error:'Statement import could not be confirmed. Retry the same statement.'})
   }

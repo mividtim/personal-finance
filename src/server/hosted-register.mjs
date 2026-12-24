@@ -1,11 +1,12 @@
 import {createPublicKey} from 'node:crypto'
 import {readFileSync} from 'node:fs'
-import {assets} from '../../hosted/assets.mjs'
+import {assets, statementImportAssets, statementImportRoutes} from '../../hosted/assets.mjs'
 import {forecastRange} from '../../local-register/candidate-forecast.mjs'
+import {createStatementImport} from '../../local-register/candidate-statement-import.mjs'
 import {signedRegisterOptions, withoutRehearsal, withoutWorksheet} from '../../local-register/signed-register-html.mjs'
 import {bundledFaviconUrls, defaultFaviconLink, renderFavicon} from '../favicon.ts'
 import {withHostedAdmission} from './hosted-admission.mjs'
-import {createRegisterPostgres, ForecastRangeRefused} from './register-postgres.mjs'
+import {createRegisterPostgres, ForecastRangeRefused, StatementPeriodRefused} from './register-postgres.mjs'
 
 function send(res, code, payload, format = 'application/json') {
   res.writeHead(code, {
@@ -59,6 +60,7 @@ const packaged = file => readFileSync(new URL('../../' + file, import.meta.url),
 export function createHostedRegister(config) {
   const hosting = config.fixtureHosting
   if (!hosting || config.features.forecastRead !== !!hosting.forecast ||
+      (hosting.statementImport && !hosting.forecast) ||
       !bundledFaviconUrls.includes(config.assets.faviconUrl)) {
     throw new Error('Hosted fixture configuration required.')
   }
@@ -76,12 +78,23 @@ export function createHostedRegister(config) {
   const editSettings = databaseSettings(hosting.editConnectionUrl, hosting.databaseCa)
   const forecast = hosting.forecast
   const forecastSettings = forecast && databaseSettings(forecast.connectionUrl, hosting.databaseCa)
+  const importSettings = hosting.statementImport && databaseSettings(hosting.statementImport.connectionUrl, hosting.databaseCa)
+  const statementImport = importSettings && createStatementImport(async data => {
+    try {
+      return await withDatabase(importSettings, db => db.stageStatementPeriod(data))
+    } catch (error) {
+      if (error instanceof StatementPeriodRefused) return error.result
+      throw error
+    }
+  })
   const registerHtml = signedRegisterOptions(withoutWorksheet(withoutRehearsal(packaged('local-register/register.html')), forecast), {
     forecast,
+    statementImport,
     label: 'Synthetic signed-owner edit-only rehearsal.',
   })
   const html = renderFavicon(registerHtml.replace('<title>', defaultFaviconLink + '\n<title>'), config.assets)
-  const files = new Map([...assets].map(([path, [file, type]]) => [path, [packaged(file), type]]))
+  const availableAssets = statementImport ? [...assets, ...statementImportAssets] : [...assets]
+  const files = new Map(availableAssets.map(([path, [file, type]]) => [path, [packaged(file), type]]))
 
   return withHostedAdmission({
     host: new URL(hosting.origin).host,
@@ -120,6 +133,9 @@ export function createHostedRegister(config) {
           const {entries} = await withDatabase(readSettings, db => db.readRegister())
           return send(res, 200, entries)
         }
+      }
+      if (statementImport && req.method === 'POST' && statementImportRoutes.includes(req.url)) {
+        return await statementImport(req, (code, payload) => send(res, code, payload), req.url === '/statement-import/confirm')
       }
       if (req.method === 'PUT' && req.url === '/scheduled') {
         const data = await readBody(req)

@@ -15,6 +15,7 @@ type FixtureHosting = Readonly<{
   editConnectionUrl: string;
   databaseCa: string;
   forecast?: FixtureForecast;
+  statementImport?: Readonly<{connectionUrl: string}>;
 }>;
 
 export type ReleaseConfig = Readonly<{
@@ -79,7 +80,11 @@ function fixtureHosting(value: unknown, readConnection: unknown, forecastRead: b
   const fields = [
     'origin', 'issuer', 'audience', 'kid', 'publicKey', 'expiresAt', 'editConnectionUrl', 'databaseCa',
   ];
-  const settings = objectWithKeys(value, forecastRead ? [...fields, 'forecast'] : fields);
+  const hasImport = typeof value === 'object' && value !== null && Object.hasOwn(value, 'statementImport');
+  if (hasImport && !forecastRead) invalid();
+  if (forecastRead) fields.push('forecast');
+  if (hasImport) fields.push('statementImport');
+  const settings = objectWithKeys(value, fields);
   const {origin, issuer, audience, kid, publicKey, expiresAt, editConnectionUrl, databaseCa} = settings;
   if (typeof origin !== 'string' || syntheticUrl(origin, 'https:').origin !== origin ||
       typeof issuer !== 'string' || syntheticUrl(issuer, 'https:').origin !== issuer ||
@@ -97,8 +102,17 @@ function fixtureHosting(value: unknown, readConnection: unknown, forecastRead: b
   if (read.username === edit.username || read.host !== edit.host) invalid();
 
   const forecast = forecastRead ? fixtureForecast(settings.forecast, read, edit) : undefined;
+  let statementImport: FixtureHosting['statementImport'];
+  if (forecast && hasImport) {
+    const {connectionUrl} = objectWithKeys(settings.statementImport, ['connectionUrl']);
+    if (typeof connectionUrl !== 'string') invalid();
+    const importer = fixtureConnection(connectionUrl);
+    const usernames = [read.username, edit.username, fixtureConnection(forecast.connectionUrl).username];
+    if (importer.host !== read.host || usernames.includes(importer.username)) invalid();
+    statementImport = Object.freeze({connectionUrl});
+  }
   return Object.freeze({origin, issuer, audience, kid, publicKey, expiresAt, editConnectionUrl, databaseCa,
-    ...(forecast ? {forecast} : {})});
+    ...(forecast ? {forecast} : {}), ...(statementImport ? {statementImport} : {})});
 }
 
 export function validateReleaseConfig(value: unknown, expectedTarget: string): ReleaseConfig {

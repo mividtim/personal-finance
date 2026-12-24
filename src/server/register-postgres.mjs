@@ -11,6 +11,12 @@ const earliestClose = '2033-12-31'
 const unavailable = () => new Error('Register database unavailable.')
 const invalidRequest = () => new Error('Invalid register database request.')
 export class ForecastRangeRefused extends Error {}
+export class StatementPeriodRefused extends Error {
+  constructor(result) {
+    super('Register database unavailable.')
+    this.result = result
+  }
+}
 const readOnly = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
 const transactionSettings = `
@@ -191,7 +197,7 @@ export function createRegisterPostgres(env = process.env) {
       if (!committed) throw unavailable()
       return result
     } catch (error) {
-      if (error instanceof ForecastRangeRefused) throw error
+      if (error instanceof ForecastRangeRefused || error instanceof StatementPeriodRefused) throw error
       throw unavailable()
     } finally {
       // Destroy failed clients. Disconnect rolls back an open transaction,
@@ -237,7 +243,12 @@ export function createRegisterPostgres(env = process.env) {
     async stageStatementPeriod(data) {
       const parameters = stagingParameters(data)
       return transaction('BEGIN ISOLATION LEVEL READ COMMITTED', async client => {
-        const result = await client.query(stagePeriod, parameters)
+        const result = await client.query(stagePeriod, parameters).catch(error => {
+          // Preserve only the two refusals exposed by the scoped wrapper.
+          if (error.code === '23505') throw new StatementPeriodRefused('conflict')
+          if (error.code === '22023') throw new StatementPeriodRefused('rejected')
+          throw error
+        })
         const status = result.rows[0]?.status
         if (result.rowCount !== 1 || (status !== 'accepted' && status !== 'replayed')) throw unavailable()
         return status
