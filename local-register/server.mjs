@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { candidateOwnerConfig } from './candidate-owner.mjs'
 import { calendarDay, candidateConfig } from './candidate-config.mjs'
+import { createStatementImport, importCapability } from './candidate-statement-import.mjs'
 import { worksheetPreview } from './worksheet-preview.mjs'
 import { cardPayoffSummary } from './card-payoff-summary.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
@@ -67,6 +68,12 @@ const assets = new Map([
   ['/exact-usd.js', ['../web/exact-usd.js', 'text/javascript']],
 ])
 if (purchaseTimingRehearsal) assets.set('/purchase-timing.js', ['purchase-timing.js', 'text/javascript'])
+const importPage = '/statement-import'
+const importScript = '/candidate-statement-import.js'
+if (candidate?.statementImport) {
+  assets.set(importPage, ['candidate-statement-import.html', 'text/html'])
+  assets.set(importScript, ['candidate-statement-import.js', 'text/javascript'])
+}
 
 // Fixed local, synthetic database. psql quotes all values as SQL literals;
 // -f - enables variable interpolation, unlike a SQL command passed via -c.
@@ -79,7 +86,7 @@ const rehearsalLogOptions = [
 ].map(option => '-c ' + option).join(' ')
 // Require DBA-provisioned defaults on the exact connection before it can
 // execute a bound candidate write. Do not grant runtime SET privileges.
-const candidateLogSafe = `SELECT
+const candidateLogSafe = (importing = false) => `SELECT
   current_setting('log_statement') = 'none'
   AND NOT current_setting('log_duration')::boolean
   AND current_setting('log_min_duration_statement') = '-1'
@@ -89,6 +96,7 @@ const candidateLogSafe = `SELECT
   AND current_setting('log_parameter_max_length_on_error') = '0'
   AND current_setting('log_error_verbosity') = 'terse'
   AND current_setting('log_min_messages') = 'error'
+  ${importing ? "AND current_setting('log_min_error_statement') = 'panic'" : ''}
   AS candidate_log_safe`
 async function candidateWrite(edit, data) {
   const statement = edit
@@ -98,8 +106,10 @@ async function candidateWrite(edit, data) {
     : ':id :date :position :description :delta'
   return candidateSql(statement, bind, data)
 }
-async function candidateSql(statement, bind, data = {}, readOnly = false) {
-  const result = await sql(candidateLogSafe + String.raw` \gset
+async function candidateSql(statement, bind, data = {}, {readOnly = false, encodedInput} = {}) {
+  // The import payload is base64 from Buffer, passed on stdin rather than argv.
+  const input = encodedInput ? '\\set payload ' + encodedInput + '\n\\set VERBOSITY sqlstate\n' : ''
+  const result = await sql(input + candidateLogSafe(Boolean(encodedInput)) + String.raw` \gset
 \if :candidate_log_safe
 ` + (readOnly ? String.raw`\set QUIET on
 \set VERBOSITY sqlstate
@@ -112,6 +122,9 @@ BEGIN READ ONLY;
   if (!result.trim()) throw new Error('Candidate operation did not execute.')
   return result
 }
+const statementImport = candidate?.statementImport ? await createStatementImport(
+  (statement, encodedInput) => candidateSql(statement, ':payload', {}, {encodedInput})
+) : null
 async function sql(query, params = {}, privateRehearsal = false) {
   const args = ['-XAt', '-w', '-v', 'ON_ERROR_STOP=1', '-h', db.host,
     '-p', db.port, '-U', db.user, '-d', db.database, '-f', '-']
@@ -190,7 +203,7 @@ async function readCandidateForecast(statement = null, end = null) {
     (range ? '$4, $5)' : 'NULL, NULL)')
   const result = JSON.parse(await candidateSql(query,
     ':account :firstClose :lastDay' + (range ? ' :statement :end' : ''),
-    {...scope, ...(range ? {statement, end} : {})}, true))
+    {...scope, ...(range ? {statement, end} : {})}, {readOnly:true}))
   if (result.scope?.version !== 1 || result.scope.maxProjectedDays !== maxForecastDays ||
       result.scope.account !== scope.account || result.scope.firstClose !== scope.firstClose ||
       result.scope.lastDay !== scope.lastDay) throw new Error('Candidate forecast scope mismatch.')
@@ -376,6 +389,8 @@ const server = createServer(async (req, res) => {
           .replace('<script src="/statement-rehearsal.js"></script>', '')
       }
       if (candidate && assetPath === '/') {
+        if (statementImport) content = content.replace('<h2>Scheduled entries and tracked check effects</h2>',
+          '<p><a href="/statement-import">Import a fictional statement</a></p><h2>Scheduled entries and tracked check effects</h2>')
         content = content.replace('Local PostgreSQL test only.', candidate.create ?
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
         if (candidateForecast) {
@@ -450,6 +465,15 @@ const server = createServer(async (req, res) => {
       if (params.has('cardPayoff')) return send(404, {error:'Not found.'})
       const statement = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : ''
       return send(200, JSON.parse(await readRegister(statement)))
+    }
+    if ([importPage, importPage + '/preview', importPage + '/confirm'].includes(req.url)) {
+      if (!statementImport) return send(404, {error:'Not found.'})
+      if (req.method !== 'POST' || req.url === importPage) return send(405, {error:'Method not allowed.'})
+      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== candidate.writeOrigin ||
+          req.headersDistinct['content-type']?.length !== 1 || req.headers['content-type'] !== 'application/json') {
+        return send(403, {error:'Use the signed register to import a statement.'})
+      }
+      return await statementImport(req, send, req.url === importPage + '/confirm')
     }
     if (['/statement-rehearsal', '/statement-rehearsal/preview', '/statement-rehearsal/commit'].includes(req.url)) {
       if (candidate || owner) return send(404, {error:'Not found.'})
@@ -702,7 +726,27 @@ if (candidate) {
         AND NOT has_table_privilege(current_user, 'public.scheduled_create_receipts', 'DELETE');`)
       if (capability.trim() !== 't') throw new Error()
     }
-    if ((await sql(candidateLogSafe + ';')).trim() !== 't') throw new Error()
+    if (statementImport) {
+      const capability = await sql(`SELECT current_setting('server_version_num')::integer >= 180000
+        AND has_function_privilege(current_user, '${importCapability}', 'EXECUTE')
+        AND NOT has_function_privilege(current_user,
+          'public.stage_csv_period(text,text,date,date,numeric,numeric,jsonb)', 'EXECUTE')
+        AND NOT has_function_privilege(current_user,
+          'public.approve_statement_close(text,date,date,text,text,numeric)', 'EXECUTE')
+        AND NOT EXISTS (
+          SELECT FROM unnest(ARRAY['public.transfers','public.workbook_entries','public.checkpoints',
+            'public.statement_close_provenance','public.csv_period_batches']) AS tables(name)
+          WHERE has_any_column_privilege(current_user, name, 'INSERT,UPDATE')
+            OR has_table_privilege(current_user, name, 'DELETE,TRUNCATE,TRIGGER,MAINTAIN')
+        )
+        AND NOT EXISTS (
+          SELECT FROM unnest(ARRAY['public.transfers','public.workbook_entries','public.postings',
+            'public.csv_period_batches']) AS tables(name)
+          WHERE has_any_column_privilege(current_user, name, 'SELECT')
+        );`)
+      if (capability.trim() !== 't') throw new Error()
+    }
+    if ((await sql(candidateLogSafe(Boolean(statementImport)) + ';')).trim() !== 't') throw new Error()
     if (candidateForecast) await readCandidateForecast()
     await readRegister('')
   } catch {
