@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 import psycopg
 from psycopg import sql
@@ -245,16 +246,19 @@ def exercise_browser(scope, passwords):
         r"PASS Chromium [0-9]+(?:\.[0-9]+){3} opened the packaged SOPS/HTTPS entry", lines[0]
     ):
         sys.exit("FAIL packaged Chromium did not start with the expected browser")
-    print(lines.pop(0), flush=True)
+    chromium = lines.pop(0)
+    print(chromium, flush=True)
     for actual, allowed in zip(lines, expected):
         if actual != allowed:
             break
         print(allowed, flush=True)
     if result.returncode or lines != expected:
         sys.exit("FAIL packaged Chromium rehearsal did not complete")
+    return chromium.split()[2]
 
 
 def run():
+    receipt_path = os.environ.get("FIXTURE_RELEASE_RECEIPT")
     bootstrap_roles()
     with (connect("postgres", os.environ["POSTGRES_PASSWORD"]) as admin,
           connect(CORE, os.environ["MIGRATION_PASSWORD"]) as core,
@@ -276,13 +280,20 @@ def run():
         migrate("schema drift", ok=False)
         scope, passwords = provision(admin, core, operator)
         release()
+        if receipt_path:
+            database, user, version, tls = operator.execute("""
+                SELECT current_database(), current_user, current_setting('server_version_num'),
+                       (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid())
+            """).fetchone()
+            assert (database, user, version, tls) == (DATABASE, OPERATOR, "180006", True)
+            database_id = uuid4().hex
         with connect("easywind_opening_runtime", passwords["easywind_opening_runtime"]) as opening:
             assert opening.execute("SELECT public.candidate_record_first_opening(%s)", (10000,)).fetchone() == ("accepted",)
         assert core.execute("""
             SELECT through_day, balance FROM public.checkpoints WHERE account = %s
         """, (ACCOUNT,)).fetchall() == [(date(2061, 1, 1), 10000)]
         print("PASS opening accepted through the dedicated TLS caller and reviewed wrapper", flush=True)
-        exercise_browser(scope, passwords)
+        chromium = exercise_browser(scope, passwords)
         assert core.execute("SELECT delta FROM public.scheduled_entries WHERE account = %s", (ACCOUNT,)).fetchone() == (-225,)
         assert core.execute("SELECT closing FROM public.csv_period_batches WHERE account = %s", (ACCOUNT,)).fetchone() == (9997,)
         print("PASS PostgreSQL shows the browser's -225 cent schedule edit and 9,997 cent statement close", flush=True)
@@ -295,6 +306,18 @@ def run():
         assert snapshot(admin) == before
         print("PASS repeat releases and core refusal preserved all ledger rows, receipt tuple identities, ACLs and grants", flush=True)
         exercise_refusals(admin)
+        if receipt_path:
+            # Only issue receipts after checking the installed database and its browser writes.
+            context = json.loads(os.environ["FIXTURE_RELEASE_CONTEXT"])
+            database_receipt = {**context, "id": database_id, "ok": True, "database": database,
+                                "user": user, "serverVersion": version, "tls": tls,
+                                "coreReceipt": os.environ["MANAGED_RELEASE_CORE_RECEIPTS_HASH"],
+                                "scopedReceipt": os.environ["MANAGED_RELEASE_BOOTSTRAP_HASH"]}
+            smoke_receipt = {**context, "id": uuid4().hex, "databaseId": database_id,
+                             "passed": True, "appDenied": True, "ownerPassed": True,
+                             "chromium": chromium}
+            with Path(receipt_path).open("x") as receipt:
+                json.dump({"database": database_receipt, "smoke": smoke_receipt}, receipt)
 
 
 if __name__ == "__main__":

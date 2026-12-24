@@ -24,6 +24,14 @@ SOPS = "release-config/bin/sops"
 INSTALLER = "tests/install-release-config-tools.sh"
 CONFIGS = {f"{stage}.sops.json" for stage in ("local", "preview", "production")}
 ARCHIVE = "vercel-output.tar.gz"
+RELEASE_TARGETS = ("preview", "production")
+
+
+def release_metadata(scope):
+    if scope is None:
+        return {}
+    require(re.fullmatch(r"[1-9][0-9]*\.[1-9][0-9]*", scope), "invalid composed release run")
+    return {"release": {"run": scope, "targets": list(RELEASE_TARGETS)}}
 
 
 def require(condition, message):
@@ -125,10 +133,10 @@ def unpack(archive, destination):
         contents.extractall(destination, members=members, filter="data")
 
 
-def seal(expected, output, artifact):
+def seal(expected, output, artifact, scope=None):
     revision(expected)
     require(output.parent.name == ".vercel" and output.name == "output", "expected .vercel/output")
-    manifest = output_metadata(output, expected)
+    manifest = {**output_metadata(output, expected), **release_metadata(scope)}
     artifact.mkdir()
     archive = artifact / ARCHIVE
     # Fix both gzip header fields independently of the tar member metadata.
@@ -154,16 +162,19 @@ def seal(expected, output, artifact):
     print(f"Sealed {expected}: {manifest['archive']['sha256']}", flush=True)
 
 
-def verify(expected, artifact, manifest_sha, destination):
+def verify(expected, artifact, manifest_sha, destination, scope=None):
     manifest_path = artifact / "manifest.json"
+    archive = artifact / ARCHIVE
+    require(manifest_path.is_file() and archive.is_file(), "artifact files missing")
     require(digest(manifest_path) == manifest_sha, "manifest digest mismatch")
     manifest = json.loads(manifest_path.read_text())
     require(manifest.get("source_sha") == expected, "artifact source revision mismatch")
-    archive = artifact / ARCHIVE
+    required_release = release_metadata(scope).get("release")
+    require(manifest.get("release") == required_release, "artifact run or targets mismatch")
     archive_metadata = {"name": ARCHIVE, "sha256": digest(archive), "bytes": archive.stat().st_size}
     require(manifest.get("archive") == archive_metadata, "archive digest or size mismatch")
     unpack(archive, destination)
-    require(manifest == {**output_metadata(destination, expected), "archive": archive_metadata},
+    require(manifest == {**output_metadata(destination, expected), **release_metadata(scope), "archive": archive_metadata},
             "extracted output differs from manifest")
     return manifest
 
@@ -177,16 +188,16 @@ def expect_refusal(action, message):
         raise ValueError("invalid artifact was accepted")
 
 
-def exercise_refusals(expected, artifact, manifest_sha, work):
+def exercise_refusals(expected, artifact, manifest_sha, work, scope=None):
     refused = work / "refused"
     tampered = work / "tampered"
     shutil.copytree(artifact, tampered)
     manifest_path = tampered / "manifest.json"
     with manifest_path.open("ab") as stream:
         stream.write(b" ")
-    expect_refusal(lambda: verify(expected, tampered, manifest_sha, refused), "manifest digest mismatch")
+    expect_refusal(lambda: verify(expected, tampered, manifest_sha, refused, scope), "manifest digest mismatch")
     stale = ("1" if expected.startswith("0") else "0") + expected[1:]
-    expect_refusal(lambda: verify(stale, artifact, manifest_sha, refused), "artifact source revision mismatch")
+    expect_refusal(lambda: verify(stale, artifact, manifest_sha, refused, scope), "artifact source revision mismatch")
 
     shutil.copyfile(artifact / "manifest.json", manifest_path)
     with (tampered / ARCHIVE).open("r+b") as stream:
@@ -194,7 +205,20 @@ def exercise_refusals(expected, artifact, manifest_sha, work):
         value = stream.read(1)
         stream.seek(-1, os.SEEK_END)
         stream.write(bytes([value[0] ^ 1]))
-    expect_refusal(lambda: verify(expected, tampered, manifest_sha, refused), "archive digest or size mismatch")
+    expect_refusal(lambda: verify(expected, tampered, manifest_sha, refused, scope), "archive digest or size mismatch")
+
+    if scope is not None:
+        expect_refusal(lambda: verify(expected, work / "missing", manifest_sha, refused, scope),
+                       "artifact files missing")
+        run, attempt = scope.split(".")
+        expect_refusal(lambda: verify(expected, artifact, manifest_sha, refused, f"{run}.{int(attempt) + 1}"),
+                       "artifact run or targets mismatch")
+        manifest = json.loads((artifact / "manifest.json").read_text())
+        manifest["release"]["targets"] = ["production"]
+        manifest_path.write_text(json.dumps(manifest))
+        expect_refusal(lambda: verify(expected, tampered, digest(manifest_path), refused, scope),
+                       "artifact run or targets mismatch")
+        print("Refused missing artifact, stale run attempt and wrong target selection", flush=True)
 
     unsafe = work / "unsafe.tar.gz"
     with tarfile.open(unsafe, "w:gz") as contents:
@@ -342,6 +366,58 @@ def fixture_boot(output, artifact, manifest, age_keygen, work):
     print(f"Only {substitute} was substituted; verified output and archive hashes are unchanged", flush=True)
 
 
+def composed_smoke(output, artifact, manifest, args, work):
+    original = tree(output)
+    bundle = {"sha": args.revision, "runId": args.release_run, "digest": args.archive_sha256,
+              "manifest": args.manifest_sha256, "artifactId": args.artifact_id}
+    receipts = {}
+    for target in manifest["release"]["targets"]:
+        copy = work / target
+        shutil.copytree(output, copy, symlinks=True)
+        ciphertext = f"{FUNCTION}/config/{target}.sops.json"
+        target_receipt = work / f"{target}.json"
+        env = {name: os.environ[name] for name in (
+            "PATH", "HOME", "TMPDIR", "FIXTURE_CHROMIUM_VERSION", "HOSTED_TEST_CHROMIUM"
+        ) if name in os.environ}
+        env.update(FIXTURE_RELEASE_TARGET=target, FIXTURE_RELEASE_COPY=str(copy),
+                   FIXTURE_RELEASE_CONTEXT=json.dumps({**bundle, "target": target}),
+                   FIXTURE_RELEASE_RECEIPT=str(target_receipt))
+        result = subprocess.run(["bash", "tests/managed-release.sh", str(args.age_keygen.resolve().parent)],
+                                env=env, cwd=ROOT, capture_output=True, text=True, timeout=240)
+        # Allowlist fixed outcomes without relaying fixture values or subprocess diagnostics.
+        lines = result.stdout.splitlines()
+        for prefix, message in (
+            ("PASS PostgreSQL 18.6", "PostgreSQL 18.6 verified over verify-full TLS"),
+            ("PASS Applied 9 of 9", "Applied the nine core migrations"),
+            ("PASS Applied 6 of 6", "Applied the six managed scoped installation files"),
+            ("PASS binding preserved", "Binding preserved the original database receipts"),
+            ("PASS Verified provisioned managed release", "Post-provision read-only verifier passed"),
+            ("PASS Unsigned request refused", "Unsigned HTTPS admission was denied and the signed profile matched"),
+            ("PASS Signed packaged register saved", "Signed packaged register edited the disposable database"),
+            ("PASS Signed packaged statement preview", "Signed packaged statement preview and confirm passed"),
+            ("PASS PostgreSQL shows the browser", "PostgreSQL confirmed the browser writes"),
+            ("PASS repeat releases", "Repeat verification preserved rows, receipts and privileges"),
+            ("PASS drift refusals", "Actual database drift and target refusals preserved state"),
+        ):
+            if any(line.startswith(prefix) for line in lines):
+                print(f"{target}: {message}", flush=True)
+        require(result.returncode == 0 and target_receipt.is_file(),
+                f"{target} installed database or signed HTTPS smoke failed")
+        changed = tree(copy)
+        require(changed.keys() == original.keys() and
+                {path for path in original if original[path] != changed[path]} == {ciphertext},
+                f"{target} smoke changed files beyond its disposable ciphertext")
+        require(tree(output) == original and digest(artifact / ARCHIVE) == bundle["digest"] and
+                digest(artifact / "manifest.json") == bundle["manifest"],
+                f"{target} smoke changed the canonical bytes")
+        receipts[target] = json.loads(target_receipt.read_text())
+        print(f"{target}: Verified the disposable ciphertext delta and unchanged canonical archive, manifest and output",
+              flush=True)
+    with args.receipts.open("x") as stream:
+        json.dump({"artifact": {**bundle, "targets": manifest["release"]["targets"]},
+                   "receipts": receipts}, stream)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -349,27 +425,41 @@ def main():
     pack.add_argument("revision")
     pack.add_argument("output", type=Path)
     pack.add_argument("artifact", type=Path)
+    pack.add_argument("--release-run")
     check = commands.add_parser("verify")
     check.add_argument("revision")
     check.add_argument("artifact", type=Path)
     check.add_argument("manifest_sha256")
     check.add_argument("age_keygen", type=Path)
+    check.add_argument("--release-run")
+    check.add_argument("--archive-sha256")
+    check.add_argument("--artifact-id")
+    check.add_argument("--receipts", type=Path)
     args = parser.parse_args()
     if args.command == "seal":
-        seal(args.revision, args.output.resolve(), args.artifact.resolve())
+        seal(args.revision, args.output.resolve(), args.artifact.resolve(), args.release_run)
         return
 
     revision(args.revision)
     require(re.fullmatch(r"[0-9a-f]{64}", args.manifest_sha256), "expected a manifest SHA-256")
+    require(all((args.archive_sha256, args.artifact_id, args.receipts)) if args.release_run is not None
+            else not any((args.archive_sha256, args.artifact_id, args.receipts)), "incomplete composed artifact inputs")
+    if args.release_run is not None:
+        require(re.fullmatch(r"[0-9a-f]{64}", args.archive_sha256) and
+                re.fullmatch(r"[1-9][0-9]*", args.artifact_id), "invalid composed artifact pins")
     with tempfile.TemporaryDirectory(prefix="release-verify-") as directory:
         work = Path(directory)
         artifact = args.artifact.resolve()
         output = work / ".vercel" / "output"
         output.parent.mkdir()
-        manifest = verify(args.revision, artifact, args.manifest_sha256, output)
+        manifest = verify(args.revision, artifact, args.manifest_sha256, output, args.release_run)
+        if args.release_run is not None:
+            require(manifest["archive"]["sha256"] == args.archive_sha256, "archive differs from build output pin")
         print(f"Verified {args.revision}: {manifest['archive']['sha256']}", flush=True)
-        exercise_refusals(args.revision, artifact, args.manifest_sha256, work)
+        exercise_refusals(args.revision, artifact, args.manifest_sha256, work, args.release_run)
         fixture_boot(output, artifact, manifest, args.age_keygen.resolve(), work)
+        if args.release_run is not None:
+            composed_smoke(output, artifact, manifest, args, work)
 
 
 if __name__ == "__main__":

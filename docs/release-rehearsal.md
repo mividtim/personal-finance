@@ -33,6 +33,52 @@ completion or failure. Terrapin is an isolated local rehearsal using fixtures.
 For a stale local lock after a process kill, first verify that no rehearsal is
 running before removing the lock directory from Git's common directory.
 
+## PER-139 composed hosted rehearsal
+
+The fixed PER-139 base contains the independently reviewed exact #121, #115
+and #100 heads. The dedicated pull request workflow checks the candidate, the
+PR event's base, and their merge base. One GitHub runner builds the exact
+candidate with pinned Node and SOPS, locked dependencies, and the three
+checked-in ciphertext files. It compares two seals of that build, then uploads
+only the canonical archive and manifest to the current run for one day. The
+manifest binds the candidate and both synthetic target slots to the run attempt.
+
+A different runner downloads the build job's exact artifact ID and checks the
+pinned manifest and archive digests, source, target slots, and extracted contents.
+For each target it creates a separate PostgreSQL 18.6 TLS fixture, runs the
+reviewed non-superuser installations and provisioning, and runs the read-only
+verifier on their output. The original migration and bootstrap receipts are
+checked before and after browser writes. A separate disposable package copy per
+target supplies the downloaded Node entry and packaged SOPS to Chromium. Only
+that target's ciphertext is replaced using generated fixture material. The signed
+HTTPS smoke checks admission and the register edit and statement operations.
+The workflow checks the disposable file delta and canonical bytes after both
+runs. No identity, signing material, database secrets, or statement values are
+published with the artifact or the composed transcript.
+
+The existing release contract checks both target receipts under its release
+lock before stage or routing, including artifact ID, source, run attempt, build
+digest, database version and target, and the link between database and smoke
+receipt IDs. It uses a Preview acceptance receipt from the synthetic observer of
+its stage, smoke and alias. Production requires its own synthetic authority and
+promotes the simulated ID bound to its own successful signed HTTPS receipt.
+Local PostgreSQL and HTTPS exercise real code. Deployment staging, provider
+admission, CI authority, protected-main status and domains are simulated.
+The composed workflow exercises refusal of missing or altered evidence, stale
+runs, wrong targets, mismatched receipts, failed verification and smoke,
+unaccepted Preview, cross-target authority and mismatched promotion IDs.
+Receipt files exist only in the verification runner. This rehearsal uploads one
+multi-target synthetic package. The protected process below specifies
+independent target builds where provider settings require them.
+
+The protected release still needs a reviewed provider transport and target
+credential bindings, Vercel project, deployment protection and manual routing
+preflight, and writer-endpoint and role verification. The attestation is for
+PostgreSQL 18.6. Managed Neon 18.7 requires separately reviewed version, catalog,
+ACL and direct writer-endpoint preflight. A protected provider deployment also
+requires actual owner admission and functional smoke at its generated HTTPS
+URL and a separately authorized routing and recovery exercise.
+
 ## Future protected release
 
 This runbook describes the activation contract. Provider wiring requires a
