@@ -9,11 +9,13 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chromium} from 'playwright'
+import {openingOperator, rehearseFirstOpening} from './hosted-first-opening.mjs'
 import pg from 'pg'
 import {createRegisterPostgres} from '../src/server/register-postgres.mjs'
 
 const image = 'postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0'
 const database = 'easywind_synthetic'
+const firstOpening = process.argv[3] === '--first-opening'
 const reader = 'easywind_candidate_read'
 const editor = 'easywind_candidate_edit'
 const forecaster = 'easywind_candidate_forecast'
@@ -133,6 +135,18 @@ async function stop() {
   app = undefined
 }
 
+async function restartDatabase(pgPort) {
+  docker(['restart', container])
+  assert.equal(docker(['port', container, '5432/tcp']), '127.0.0.1:' + pgPort)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (admin("SELECT current_setting('ssl') = 'on' AND current_setting('listen_addresses') = '*';") === 't') return
+    } catch {}
+    if (attempt === 59) throw new Error('PostgreSQL fixture restart unavailable')
+    await delay(250)
+  }
+}
+
 const loginSettings = [
   'log_statement = none', 'log_duration = off', 'log_min_duration_statement = -1',
   'log_min_duration_sample = -1', 'log_transaction_sample_rate = 0',
@@ -184,12 +198,14 @@ try {
     if (attempt === 59) throw new Error('PostgreSQL fixture unavailable')
     await delay(250)
   }
-  for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf',
-    'local all fixture_admin trust\nhostssl ' + database + ' ' +
-    [reader, editor, forecaster, importer, ...profileLogins.slice(0, 4)].join(',') +
-    ' all scram-sha-256\nhostssl ' + profileDatabases[1] + ' ' + profileLogins.slice(4).join(',') +
-    ' all scram-sha-256\nhostssl ' + cloneDatabase + ' ' + cloneEditor +
-    ' all scram-sha-256\nhost all all all reject\n']]) {
+  const runtimeRoles = [reader, editor, forecaster, importer]
+  const hba = (name, roles) => 'hostssl ' + name + ' ' + roles.join(',') + ' all scram-sha-256'
+  const hostRules = firstOpening
+    ? [hba(database, [...runtimeRoles, openingOperator])]
+    : [hba(database, [...runtimeRoles, ...profileLogins.slice(0, 4)]),
+        hba(profileDatabases[1], profileLogins.slice(4)), hba(cloneDatabase, [cloneEditor])]
+  const hbaConfig = ['local all fixture_admin trust', ...hostRules, 'host all all all reject', ''].join('\n')
+  for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf', hbaConfig]]) {
     docker(['exec', '-i', '-u', 'postgres', container, 'sh', '-c',
       'umask 077; cat > "$PGDATA/' + name + '"'], contents)
   }
@@ -198,6 +214,49 @@ try {
     if (attempt === 59) throw new Error('PostgreSQL TLS unavailable')
     await delay(100)
   }
+  port = await freeLoopbackPort()
+  origin = 'https://' + authority + ':' + port
+  const db = (role, password, target = database) =>
+    'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + target
+  if (firstOpening) {
+    stage = 'first-opening ceremony'
+    const markers = await rehearseFirstOpening({
+      admin, database, db, roles: runtimeRoles, certificate, key: readFileSync(key), authority, origin, stageFile, icon,
+      source, command, loginSettings, dataSnapshot, assertion, header, pass,
+      install(document) {
+        writeFileSync(join(configDir, stageFile), command(packagedSops, ['encrypt', '--age', recipient,
+          '--input-type', 'json', '--output-type', 'json', '--filename-override', 'release.sops.json'],
+        JSON.stringify(document), dir))
+      },
+      boot: () => checkBoot(stageFile, identity),
+      stop,
+      restart: () => restartDatabase(pgPort),
+    })
+    await stop()
+    stage = 'first-opening Node and PostgreSQL log canaries'
+    const logs = spawnSync('docker', ['logs', container], {encoding: 'utf8', timeout: 10_000})
+    assert.equal(logs.status, 0)
+    const captured = appOutput + logs.stdout + logs.stderr
+    assert.ok([...markers, adminPassword, identity, 'csv-period-v1'].every(value => !captured.includes(value)))
+    assert.doesNotMatch(captured, /SELECT public\.candidate_(?:stage_csv_period|record_first_opening)\(/i)
+    pass('Actual Node stdout/stderr and PostgreSQL logs omit credential, assertion, statement row, receipt key and SQL canaries')
+  } else {
+    await rehearseHostedRegister({certificate, configDir, stageFile, packagedSops, recipient, fn, db, pgPort})
+  }
+} catch (error) {
+  const location = error.stack?.match(/hosted-(?:register|first-opening)\.mjs:(\d+):\d+/)?.[1]
+  process.stderr.write('FAIL ' + stage + ' (' + (error.code ?? error.name) +
+    (location ? ', test line ' + location : '') + ')\n')
+  process.exitCode = 1
+} finally {
+  await browser?.close()
+  await stop()
+  if (keyServer) await new Promise(resolve => keyServer.close(resolve))
+  if (container) docker(['rm', '-f', '-v', container])
+  rmSync(dir, {recursive: true, force: true})
+}
+
+async function rehearseHostedRegister({certificate, configDir, stageFile, packagedSops, recipient, fn, db, pgPort}) {
   for (const file of ['db/001.sql', 'db/002-scheduled-entries.sql', 'db/003-scheduled-create-receipts.sql',
     'db/004-statement-close.sql', 'db/005-check-cutoff.sql', 'db/006-csv-period.sql',
     'db/007-scheduled-cancellation.sql', 'local-register/fixtures.sql']) admin(source(file))
@@ -232,10 +291,6 @@ try {
   pass('PostgreSQL ' + admin('SHOW server_version;') + ' requires TLS and restricts the separate read and edit roles')
 
   stage = 'packaged SOPS cold boot'
-  port = await freeLoopbackPort()
-  origin = 'https://' + authority + ':' + port
-  const db = (role, password, target = database) =>
-    'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + target
   const config = {
     schemaVersion: 2, target: stageFile,
     database: {connectionUrl: db(reader, readPassword)},
@@ -1231,15 +1286,7 @@ try {
     if (index === 1) {
       stage = 'same target PostgreSQL restart'
       await stop()
-      docker(['restart', container])
-      assert.equal(docker(['port', container, '5432/tcp']), '127.0.0.1:' + pgPort)
-      for (let attempt = 0; ; attempt++) {
-        try {
-          if (run("SELECT current_setting('ssl') = 'on' AND current_setting('listen_addresses') = '*';") === 't') break
-        } catch {}
-        if (attempt === 59) throw new Error('PostgreSQL fixture restart unavailable')
-        await delay(250)
-      }
+      await restartDatabase(pgPort)
       await checkBoot(stageFile, identity)
       const afterRestart = dataSnapshot(target)
       assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
@@ -1328,15 +1375,4 @@ try {
     }
   }
   pass('Raw posting, source and unrelated-account values absent from ranged responses, canaries absent from Node/PostgreSQL logs and the artifact')
-} catch (error) {
-  const location = error.stack?.match(/hosted-register\.mjs:(\d+):\d+/)?.[1]
-  process.stderr.write('FAIL ' + stage + ' (' + (error.code ?? error.name) +
-    (location ? ', test line ' + location : '') + ')\n')
-  process.exitCode = 1
-} finally {
-  await browser?.close()
-  await stop()
-  if (keyServer) await new Promise(resolve => keyServer.close(resolve))
-  if (container) docker(['rm', '-f', '-v', container])
-  rmSync(dir, {recursive: true, force: true})
 }

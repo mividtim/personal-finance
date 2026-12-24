@@ -19,6 +19,8 @@ on:
       - 'release-config/**'
       - 'config/**'
       - 'tests/hosted-*.mjs'
+      - 'tests/first-opening-source.py'
+      - 'tests/fixtures/fictional-first-opening.json'
       - 'package*.json'
       - '.github/workflows/hosted-register.yml'
 permissions:
@@ -66,6 +68,21 @@ jobs:
             node hosted/build.mjs "$RUNNER_TEMP/per-115-tools/sops" "$RUNNER_TEMP/per-133-output"
             HOSTED_TEST_SCRATCH="$RUNNER_TEMP" node tests/hosted-scope-browser.mjs "$RUNNER_TEMP/per-133-output/functions/index.func"
           } 2>&1 | tee "$RUNNER_TEMP/hosted-scope.txt"
+      - name: Rehearse the first opening and completed statement on fresh PostgreSQL 18
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+            printf 'PR base %s\n' "$PR_BASE"
+            uname -srmo
+            node --version
+            python3 --version
+            HOSTED_TEST_SCRATCH="$RUNNER_TEMP" node tests/hosted-register.mjs "$RUNNER_TEMP/per-115-tools" --first-opening
+          } 2>&1 | tee "$RUNNER_TEMP/hosted-first-opening.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -73,3 +90,4 @@ jobs:
           path: |
             ${{ runner.temp }}/hosted-register.txt
             ${{ runner.temp }}/hosted-scope.txt
+            ${{ runner.temp }}/hosted-first-opening.txt
