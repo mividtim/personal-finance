@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "test:register-postgres": "node tests/register-postgres.mjs",
-    "verify": "node tests/workbook-preview-browser.mjs && node tests/browser.mjs && node tests/csv-preview-browser.mjs && node tests/narrow-walkthrough-browser.mjs",
+    "verify": "node tests/workbook-preview-browser.mjs && node tests/browser.mjs && node tests/csv-preview-browser.mjs && node tests/narrow-walkthrough-browser.mjs && node tests/favicon-browser.mjs",
     "typecheck": "tsc --strict --noEmit --target es2022 --module nodenext src/*.ts release-config/schema.ts"
   },
   "devDependencies": {
