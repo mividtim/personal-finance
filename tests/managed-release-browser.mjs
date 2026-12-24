@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {spawn, spawnSync} from 'node:child_process'
-import {createHash, generateKeyPairSync, sign, X509Certificate} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, sign, X509Certificate} from 'node:crypto'
 import {once} from 'node:events'
 import {readFileSync, writeFileSync} from 'node:fs'
 import {createServer as createHttpsServer} from 'node:https'
@@ -107,6 +107,7 @@ try {
     args: ['--no-proxy-server', '--host-resolver-rules=EXCLUDE 127.0.0.1, MAP * ~NOTFOUND',
       '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64')],
   })
+  if (process.env.FIXTURE_CHROMIUM_VERSION) assert.equal(browser.version(), process.env.FIXTURE_CHROMIUM_VERSION)
   pass('Chromium ' + browser.version() + ' opened the packaged SOPS/HTTPS entry')
   stage = 'unsigned browser admission'
   const unsigned = await browser.newPage()
@@ -155,7 +156,7 @@ try {
   await page.getByRole('heading', {name: 'Import a statement for ' + displayLabel}).waitFor()
   const date = scope.windows.import[0]
   const statement = {batch: 'release-fixture', start: date, end: date, opening: '100.00', closing: '99.97',
-    csv: 'date,account,description,amount\n' + date + ',' + displayLabel + ',Synthetic posting,-0.03'}
+    csv: 'date,account,description,amount\n' + date + ',' + displayLabel + ',Synthetic posting ' + randomBytes(16).toString('hex') + ',-0.03'}
   for (const [name, value] of Object.entries(statement)) {
     await page.locator('#statement [name=' + name + ']').fill(value)
   }

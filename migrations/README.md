@@ -338,7 +338,12 @@ HTTPS Chromium against the packaged version 3 runtime and the database
 installed above. It checks repeated verification against unchanged business
 rows, receipt tuples and grants, and exercises drift refusals.
 
-Managed Neon provider preflight remains unverified. In addition to the
-bootstrap's provider checks, verify that the provider can supply the exact
-runtime login isolation, database ACLs, and writer endpoint, and that it
-reproduces the reviewed catalog. The rehearsal is on disposable PostgreSQL.
+The hosted Actions job runs the same rehearsal on the exact draft PR head and
+checks the fixed composition before starting. It pins Node 24.22.3 and
+Playwright 1.60.0 Chromium 148.0.7778.96. The rehearsal uses isolated synthetic
+fixture credentials generated during the run.
+
+Managed Neon PostgreSQL 18.7 requires a separate reviewed version, catalog,
+ACL and writer-endpoint preflight, including the bootstrap's provider checks
+and exact runtime login isolation. Provider preflight remains unverified.
+The release attestation and hosted evidence cover disposable PostgreSQL 18.6.

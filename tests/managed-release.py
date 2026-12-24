@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import date
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -47,8 +48,8 @@ def connect(user, password, db=DATABASE):
 
 def check(command, expected, env=None, cwd=None, ok=True):
     result = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True, timeout=180)
-    assert (result.returncode == 0) == ok, (command, result.stdout, result.stderr)
-    assert (result.stdout if ok else result.stderr).strip() == expected, (command, result.stdout, result.stderr)
+    if (result.returncode == 0) != ok or (result.stdout if ok else result.stderr).strip() != expected:
+        sys.exit("FAIL expected release outcome: " + expected)
     print("PASS " + expected, flush=True)
 
 
@@ -233,7 +234,24 @@ def exercise_browser(scope, passwords):
     # The browser gets only its own fixture runtime secrets, never owner/operator access.
     for name in ("POSTGRES_PASSWORD", "MIGRATION_PASSWORD", "MANAGED_SCOPED_PASSWORD"):
         del env[name]
-    subprocess.run(command, env=env, check=True, timeout=180)
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=180)
+    lines = result.stdout.splitlines()
+    expected = [
+        "PASS Unsigned request refused; signed profile exposed the provisioned opaque incarnation",
+        "PASS Signed packaged register saved the fictional -$2.25 schedule edit",
+        "PASS Signed packaged statement preview reconciled to $99.97 and confirm returned accepted",
+    ]
+    if not lines or not re.fullmatch(
+        r"PASS Chromium [0-9]+(?:\.[0-9]+){3} opened the packaged SOPS/HTTPS entry", lines[0]
+    ):
+        sys.exit("FAIL packaged Chromium did not start with the expected browser")
+    print(lines.pop(0), flush=True)
+    for actual, allowed in zip(lines, expected):
+        if actual != allowed:
+            break
+        print(allowed, flush=True)
+    if result.returncode or lines != expected:
+        sys.exit("FAIL packaged Chromium rehearsal did not complete")
 
 
 def run():
@@ -280,4 +298,7 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except Exception:
+        sys.exit("FAIL disposable managed release rehearsal; fixture diagnostics suppressed")
