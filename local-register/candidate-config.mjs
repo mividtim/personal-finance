@@ -39,7 +39,10 @@ export function candidateConfig(env) {
         !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z][a-z0-9-]*[a-z0-9]$/.test(publicUrl.hostname) ||
         publicUrl.hostname.endsWith('.localhost')) throw new Error()
     const forecast = forecastConfig(value('FORECAST_READ'))
-    return {host, port, user, database, password, localHost, writeOrigin, create:create === '1', forecast}
+    const statementImport = value('STATEMENT_IMPORT')
+    if (statementImport !== undefined && (statementImport !== '1' || !forecast)) throw new Error()
+    return {host, port, user, database, password, localHost, writeOrigin, create:create === '1',
+      forecast, statementImport:statementImport === '1'}
   } catch {
     throw new Error('Invalid synthetic candidate configuration.')
   }
