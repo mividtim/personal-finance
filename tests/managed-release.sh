@@ -34,7 +34,12 @@ SQL
 mapping=$(docker port "$container" 5432/tcp)
 [[ "$mapping" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
 export MIGRATION_PORT="${BASH_REMATCH[1]}" MIGRATION_HOST=127.0.0.1
-export MIGRATION_DATABASE=easywind_release_test MIGRATION_CA="$FIXTURE_RELEASE_SCRATCH/server.crt"
+case "${FIXTURE_RELEASE_TARGET:-}" in
+  '') export MIGRATION_DATABASE=easywind_release_test ;;
+  preview|production) export MIGRATION_DATABASE="easywind_release_${FIXTURE_RELEASE_TARGET}" ;;
+  *) exit 2 ;;
+esac
+export MIGRATION_CA="$FIXTURE_RELEASE_SCRATCH/server.crt"
 export MIGRATION_EXPECTED_TARGET="finance_migrator@127.0.0.1:$MIGRATION_PORT/$MIGRATION_DATABASE"
 export MANAGED_SCOPED_USER=easywind_scoped_operator MANAGED_SCOPED_OFFLINE_PROVISIONER=fixture_offline_provisioner
 export MANAGED_SCOPED_PORT="$MIGRATION_PORT" MANAGED_SCOPED_HOST="$MIGRATION_HOST"

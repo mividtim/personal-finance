@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readBoundaries } from './boundaries.mjs';
 import { fullSha, rehearseRelease } from './orchestrate.mjs';
 
 const [reviewedSha, scenario = 'pass', ...extra] = process.argv.slice(2);
@@ -32,9 +33,11 @@ function git(...args) {
 const checkoutSha = git('rev-parse', 'HEAD');
 const lock = join(git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'per-116-rehearsal.lock');
 const otherSha = checkoutSha === '0'.repeat(40) ? '1'.repeat(40) : '0'.repeat(40);
-const runId = randomUUID();
+const evidencePath = process.env.COMPOSED_RELEASE_EVIDENCE;
+const runId = evidencePath ? process.env.COMPOSED_RELEASE_RUN : randomUUID();
+let boundaries;
 const log = (event, fields = {}) => console.log(JSON.stringify({
-  mode: 'synthetic', checkoutSha, reviewedSha, scenario, runId, event, ...fields,
+  mode: evidencePath ? 'synthetic-provider-with-local-verification' : 'synthetic', checkoutSha, reviewedSha, scenario, runId, event, ...fields,
 }));
 
 // These stand in for protected configuration and independently resolved
@@ -77,6 +80,24 @@ const previewEvidence = {};
 let productionSmoked = false;
 const failed = (target, fault) => scenario === `${target}-${fault}`;
 const adapter = {
+  verifyBoundaries() {
+    if (!evidencePath) return;
+    boundaries = readBoundaries(evidencePath, {
+      sha: checkoutSha, runId, digest: process.env.COMPOSED_ARCHIVE_SHA256,
+      manifest: process.env.COMPOSED_MANIFEST_SHA256, artifactId: process.env.COMPOSED_ARTIFACT_ID,
+      receiptsHash: process.env.COMPOSED_RECEIPTS_SHA256,
+    });
+    const { sha, digest, manifest, artifactId, targets } = boundaries.artifact;
+    log('verified-artifact', { sha, digest, manifest, artifactId, targets });
+    for (const target of boundaries.artifact.targets) {
+      const { database, smoke } = boundaries.receipts[target];
+      log('verified-managed-postgresql', { target, id: database.id, version: database.serverVersion,
+        tls: database.tls, ok: database.ok, database: database.database, digest: database.digest,
+        coreReceipt: database.coreReceipt, scopedReceipt: database.scopedReceipt });
+      log('verified-packaged-https', { target, id: smoke.id, databaseId: smoke.databaseId,
+        chromium: smoke.chromium, passed: smoke.passed, digest: smoke.digest });
+    }
+  },
   async withReleaseLock(run) {
     try {
       await mkdir(lock);
@@ -129,10 +150,11 @@ const adapter = {
         digest: scenario === 'preview-acceptance-wrong-artifact' ? '0'.repeat(64) : deployment.digest,
         project: deployment.project,
         domain: alias.domain,
+        ...(deployment.smokeId ? { smokeId: deployment.smokeId } : {}),
         accepted: deployment.ready && deployment.protected && smoke.passed &&
           smoke.providerDenied && smoke.appDenied && smoke.ownerPassed &&
           smoke.runtime === 'preview-runtime' && smoke.sha === deployment.sha &&
-          smoke.id === deployment.id && alias.id === deployment.id &&
+          smoke.id === deployment.id && smoke.receiptId === deployment.smokeId && alias.id === deployment.id &&
           routes.preview === deployment.id && scenario !== 'preview-acceptance-failed',
       }) : undefined;
     log('preview-acceptance-evidence', { receipt });
@@ -156,6 +178,11 @@ const adapter = {
     return db;
   },
   build(target, sha) {
+    if (boundaries) {
+      const proof = boundaries.receipts[target];
+      return Object.freeze({ target, sha: proof.database.sha, digest: proof.database.digest,
+        artifactId: proof.database.artifactId, databaseId: proof.database.id, smokeId: proof.smoke.id });
+    }
     log('build', { target, command: target === 'preview'
       ? 'vercel build --environment=preview' : 'vercel build --prod' });
     if (failed(target, 'build')) throw new Error(`${target}:build`);
@@ -164,18 +191,27 @@ const adapter = {
   },
   test(artifact) {
     const { target, sha, digest } = artifact;
-    log('qa', { target, sha, digest });
+    const verified = boundaries?.receipts[target];
+    log('qa', { target, sha, digest, smokeId: verified?.smoke.id });
+    if (verified) return verified.smoke;
     return { target, sha, digest: failed(target, 'wrong-qa-artifact') ? '0'.repeat(64) : digest,
       passed: !failed(target, 'qa') };
   },
   migrate(target, db) {
+    if (boundaries) {
+      const { database } = boundaries.receipts[target];
+      log('verify-installed-database', { target, id: database.id, coreReceipt: database.coreReceipt,
+        scopedReceipt: database.scopedReceipt });
+      return { ok: database.ok, identity: db.identity };
+    }
     log('migrate', { target, command: 'python migrations/run.py' });
     return { ok: !failed(target, 'migration'), identity: db.identity };
   },
   stage(artifact, project) {
     const { target, sha, digest } = artifact;
-    const id = target === 'preview' ? 'dpl_newPreview' : 'dpl_newProduction';
-    log('stage', { target, id, sha, digest, command: target === 'preview'
+    const id = artifact.smokeId ? 'dpl_' + target + artifact.smokeId
+      : target === 'preview' ? 'dpl_newPreview' : 'dpl_newProduction';
+    log('stage', { target, id, sha, digest, smokeId: artifact.smokeId, command: target === 'preview'
       ? 'vercel deploy --prebuilt --environment=preview'
       : 'vercel deploy --prebuilt --prod --skip-domain' });
     const assigned = failed(target, 'auto-assigned');
@@ -183,19 +219,25 @@ const adapter = {
     const receipt = Object.freeze({
       id, project, sha, digest, target: failed(target, 'wrong-stage') ? 'development' : target,
       ready: !failed(target, 'stage'), protected: true, assigned,
+      ...(artifact.smokeId ? { smokeId: artifact.smokeId } : {}),
     });
     if (target === 'preview') previewEvidence.deployment = receipt;
     return receipt;
   },
-  smoke({ target, id, sha }) {
-    log('smoke', { target, id, sha, surface: 'generated-deployment-url' });
+  smoke({ target, id, sha, digest, smokeId }) {
+    const verified = boundaries?.receipts[target].smoke;
+    log('smoke', { target, id, sha, smokeId, surface: verified
+      ? 'simulated-deployment-bound-to-verified-local-https' : 'generated-deployment-url' });
     if (target === 'production') productionSmoked = true;
     const runtime = target === 'production' ? 'production-runtime' : 'preview-runtime';
     const receipt = Object.freeze({
-      sha, id: failed(target, 'wrong-smoke-id') ? 'dpl_unrelated' : id,
+      sha, id: failed(target, 'wrong-smoke-id') ? 'dpl_unrelated' : id, receiptId: verified?.id,
       runtime: failed(target, 'wrong-runtime') ? 'unexpected-runtime' : runtime,
-      passed: !failed(target, 'smoke'), providerDenied: !failed(target, 'provider-open'),
-      appDenied: !failed(target, 'app-open'), ownerPassed: !failed(target, 'owner-denied'),
+      passed: (!boundaries || verified?.id === smokeId && verified.digest === digest &&
+        verified.sha === sha && verified.passed) && !failed(target, 'smoke'),
+      providerDenied: !failed(target, 'provider-open'),
+      appDenied: (verified?.appDenied ?? true) && !failed(target, 'app-open'),
+      ownerPassed: (verified?.ownerPassed ?? true) && !failed(target, 'owner-denied'),
     });
     if (target === 'preview') previewEvidence.smoke = receipt;
     return receipt;

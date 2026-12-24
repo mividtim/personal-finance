@@ -15,7 +15,8 @@ const scope = JSON.parse(process.env.FIXTURE_HOSTED_SCOPE)
 const passwords = JSON.parse(process.env.FIXTURE_HOSTED_PASSWORDS)
 delete process.env.FIXTURE_HOSTED_SCOPE
 delete process.env.FIXTURE_HOSTED_PASSWORDS
-const output = join(scratch, 'packaged')
+const verifiedCopy = process.env.FIXTURE_RELEASE_COPY
+const output = verifiedCopy ?? join(scratch, 'packaged')
 const cert = join(scratch, 'server.crt')
 const key = join(scratch, 'server.key')
 const certificate = readFileSync(cert, 'utf8')
@@ -42,9 +43,9 @@ const connection = role => 'postgresql://' + role + ':' + passwords[role] + '@12
   process.env.MIGRATION_PORT + '/' + process.env.MIGRATION_DATABASE
 
 let browser, app, keys
-let stage = 'packaged build'
+let stage = 'packaged startup'
 try {
-  command(process.execPath, ['hosted/build.mjs', join(tools, 'sops'), output])
+  if (!verifiedCopy) command(process.execPath, ['hosted/build.mjs', join(tools, 'sops'), output])
   const entry = join(output, 'functions/index.func')
   const identityText = command(join(tools, 'age-keygen'), [])
   const identity = identityText.match(/^AGE-SECRET-KEY-1[A-Z0-9]{58}$/m)?.[0]
@@ -67,13 +68,14 @@ try {
   await close(probe)
   const origin = 'https://127.0.0.1:' + port
 
-  const releaseStage = 'preview'
+  const releaseStage = process.env.FIXTURE_RELEASE_TARGET ?? 'preview'
+  assert.ok(['preview', 'production'].includes(releaseStage))
   const displayLabel = 'Fictional release checking'
   const configuration = {
     schemaVersion: 3, target: releaseStage + '.sops.json',
     database: {connectionUrl: connection('easywind_register_reader')},
     auth: {mode: 'signed-owner', ownerSubject},
-    assets: {faviconUrl: '/icons/easy-wind-preview-v1.svg'},
+    assets: {faviconUrl: '/icons/easy-wind-' + releaseStage + '-v1.svg'},
     features: {forecastRead: true},
     hostedProfile: {
       account: scope.account, ledgerIncarnation: scope.incarnation, accountId: 'release-fixture',
@@ -117,13 +119,21 @@ try {
   await unsigned.close()
 
   const now = Math.floor(Date.now() / 1000)
-  const claim = encode({alg: 'RS256', kid}) + '.' + encode({
-    iss: issuer, aud: [audience], sub: ownerSubject, email: 'fixture@example.invalid',
-    type: 'app', iat: now, nbf: now, exp: now + 900,
-  })
-  const token = claim + '.' + sign('sha256', Buffer.from(claim), signer.privateKey).toString('base64url')
+  const assertion = subject => {
+    const claim = encode({alg: 'RS256', kid}) + '.' + encode({
+      iss: issuer, aud: [audience], sub: subject, email: 'fixture@example.invalid',
+      type: 'app', iat: now, nbf: now, exp: now + 900,
+    })
+    return claim + '.' + sign('sha256', Buffer.from(claim), signer.privateKey).toString('base64url')
+  }
+  if (verifiedCopy) {
+    stage = 'non-owner signed browser refusal'
+    const other = await browser.newPage({extraHTTPHeaders: {'cf-access-jwt-assertion': assertion('synthetic-non-owner')}})
+    assert.equal((await other.goto(origin + '/')).status(), 403)
+    await other.close()
+  }
   stage = 'signed browser admission'
-  const page = await browser.newPage({extraHTTPHeaders: {'cf-access-jwt-assertion': token}})
+  const page = await browser.newPage({extraHTTPHeaders: {'cf-access-jwt-assertion': assertion(ownerSubject)}})
   const admitted = await page.goto(origin + '/')
   stage += ' (HTTP ' + admitted.status() + ')'
   assert.equal(admitted.status(), 200)

@@ -1,0 +1,126 @@
+name: Composed synthetic Git-owned release
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [codex/per-139-fixed-121-115-100]
+
+permissions:
+  contents: read
+
+env:
+  EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+  FIXED_BASE: c59a266f7f0f024da47a07998cfdac4cde16bfd1
+  RELEASE_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
+
+jobs:
+  seal:
+    name: Build and seal the exact synthetic candidate once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      archive-sha256: ${{ steps.pack.outputs.archive-sha256 }}
+      manifest-sha256: ${{ steps.pack.outputs.manifest-sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.EXPECTED_HEAD }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.14'
+      - name: Verify the exact candidate and fixed composition
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$EVENT_BASE" = "$FIXED_BASE"
+          test "$(git merge-base HEAD "$EVENT_BASE")" = "$FIXED_BASE"
+          test "$(git rev-parse "$FIXED_BASE^{tree}")" = 4bdec99b645f9569988cf090fd8aa0592e829205
+          test -z "$(git status --porcelain)"
+          printf 'Candidate %s fixed base %s run %s\n' "$EXPECTED_HEAD" "$FIXED_BASE" "$RELEASE_RUN"
+      - name: Build once with the pinned tool and canonical ciphertext
+        run: |
+          mkdir -p "$RUNNER_TEMP/build-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/build-home" \
+            bash tests/install-release-config-tools.sh "$RUNNER_TEMP/release-tools"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/build-home" \
+            node hosted/build.mjs "$RUNNER_TEMP/release-tools/sops" "$RUNNER_TEMP/.vercel/output"
+      - name: Seal twice from the same build and pin identical bytes
+        id: pack
+        run: |
+          artifact="$RUNNER_TEMP/sealed-release"
+          repeat="$(mktemp -d "$RUNNER_TEMP/reseal.XXXXXX")"
+          for output in "$artifact" "$repeat/seal"; do
+            python scripts/release-artifact.py seal "$EXPECTED_HEAD" \
+              "$RUNNER_TEMP/.vercel/output" "$output" --release-run "$RELEASE_RUN"
+          done
+          cmp "$artifact/manifest.json" "$repeat/seal/manifest.json"
+          cmp "$artifact/vercel-output.tar.gz" "$repeat/seal/vercel-output.tar.gz"
+          printf 'archive-sha256=%s\nmanifest-sha256=%s\n' \
+            "$(sha256sum "$artifact/vercel-output.tar.gz" | cut -d ' ' -f 1)" \
+            "$(sha256sum "$artifact/manifest.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
+        with:
+          name: composed-synthetic-release-${{ env.RELEASE_RUN }}-${{ env.EXPECTED_HEAD }}
+          path: ${{ runner.temp }}/sealed-release/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  verify:
+    name: Verify downloaded bytes, installed PostgreSQL 18.6 and signed HTTPS before simulated routing
+    needs: seal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSED_RELEASE_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
+      COMPOSED_ARCHIVE_SHA256: ${{ needs.seal.outputs.archive-sha256 }}
+      COMPOSED_MANIFEST_SHA256: ${{ needs.seal.outputs.manifest-sha256 }}
+      COMPOSED_ARTIFACT_ID: ${{ needs.seal.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.EXPECTED_HEAD }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.14'
+      - name: Install locked verification dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium
+          python -m pip install --only-binary=:all: -r migrations/requirements.txt
+          mkdir -p "$RUNNER_TEMP/verify-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/verify-home" \
+            bash tests/install-release-config-tools.sh "$RUNNER_TEMP/release-tools"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ env.COMPOSED_ARTIFACT_ID }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded-release
+      - name: Verify and smoke the downloaded package against two separately provisioned TLS fixtures
+        id: receipts
+        env:
+          FIXTURE_CHROMIUM_VERSION: '148.0.7778.96'
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$RUNNER_TEMP" FIXTURE_CHROMIUM_VERSION="$FIXTURE_CHROMIUM_VERSION" \
+            python scripts/release-artifact.py verify "$EXPECTED_HEAD" \
+              "$RUNNER_TEMP/downloaded-release" "$COMPOSED_MANIFEST_SHA256" "$RUNNER_TEMP/release-tools/age-keygen" \
+              --release-run "$COMPOSED_RELEASE_RUN" --archive-sha256 "$COMPOSED_ARCHIVE_SHA256" \
+              --artifact-id "$COMPOSED_ARTIFACT_ID" --receipts "$RUNNER_TEMP/composed-receipts.json"
+          printf 'sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/composed-receipts.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Exercise exact receipt gating and simulated Preview and Production routing
+        env:
+          COMPOSED_RELEASE_EVIDENCE: ${{ runner.temp }}/composed-receipts.json
+          COMPOSED_RECEIPTS_SHA256: ${{ steps.receipts.outputs.sha256 }}
+        run: node tests/release-sequence.mjs "$EXPECTED_HEAD"

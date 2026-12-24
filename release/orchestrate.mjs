@@ -50,12 +50,12 @@ export async function rehearseRelease({ checkoutSha, reviewedSha, runId, policy,
     require(deployment.ready === true && deployment.protected === true &&
       deployment.assigned === false && deployment.target === target &&
       deployment.project === expected.project && deployment.sha === reviewedSha &&
-      deployment.digest === artifact.digest && /^dpl_[a-zA-Z0-9]+$/.test(deployment.id),
+      deployment.digest === artifact.digest && deployment.smokeId === artifact.smokeId && /^dpl_[a-zA-Z0-9]+$/.test(deployment.id),
     `${target}:stage`);
 
     const smoke = await adapter.smoke(deployment);
     require(smoke.passed === true && smoke.id === deployment.id &&
-      smoke.sha === reviewedSha && smoke.runtime === expected.runtimeTarget &&
+      smoke.sha === reviewedSha && smoke.receiptId === artifact.smokeId && smoke.runtime === expected.runtimeTarget &&
       smoke.providerDenied === true && smoke.appDenied === true &&
       smoke.ownerPassed === true, `${target}:smoke`);
 
@@ -67,7 +67,8 @@ export async function rehearseRelease({ checkoutSha, reviewedSha, runId, policy,
     require(published.id === deployment.id && published.domain === expected.domain,
       `${target}:routing`);
     return Object.freeze({
-      id: deployment.id, digest: artifact.digest, project: expected.project, domain: expected.domain,
+      id: deployment.id, digest: artifact.digest, smokeId: artifact.smokeId,
+      project: expected.project, domain: expected.domain,
     });
   }
 
@@ -76,7 +77,7 @@ export async function rehearseRelease({ checkoutSha, reviewedSha, runId, policy,
     require(receipt?.accepted === true && receipt.target === 'preview' &&
       receipt.issuer === policy.preview.acceptanceIssuer && receipt.runId === runId &&
       receipt.sha === reviewedSha && receipt.id === preview.id && receipt.digest === preview.digest &&
-      receipt.project === preview.project && receipt.domain === preview.domain,
+      receipt.project === preview.project && receipt.domain === preview.domain && receipt.smokeId === preview.smokeId,
     'production:preview-acceptance');
   }
 
@@ -87,6 +88,7 @@ export async function rehearseRelease({ checkoutSha, reviewedSha, runId, policy,
     require(runId && policy.preview.acceptanceIssuer && isolatedBindings.every(
       (key) => policy.preview[key] && policy.production[key] &&
         policy.preview[key] !== policy.production[key]), 'isolation');
+    await adapter.verifyBoundaries?.();
     const preview = await releaseTarget('preview');
     await verifyPreviewAcceptance(preview);
     await verifySource();
