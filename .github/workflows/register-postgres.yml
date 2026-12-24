@@ -1,0 +1,99 @@
+name: Register PostgreSQL TLS
+on:
+  push:
+    paths:
+      - '.github/workflows/register-postgres.yml'
+      - 'src/server/register-postgres.mjs'
+      - 'tests/register-postgres.mjs'
+      - 'tests/restricted-pg18-role.sql'
+      - 'local-register/fixtures.sql'
+      - 'db/**'
+      - 'package.json'
+      - 'package-lock.json'
+  pull_request:
+    paths:
+      - '.github/workflows/register-postgres.yml'
+      - 'src/server/register-postgres.mjs'
+      - 'tests/register-postgres.mjs'
+      - 'tests/restricted-pg18-role.sql'
+      - 'local-register/fixtures.sql'
+      - 'db/**'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  register-postgres-tls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the locked dependencies and PgBouncer
+        run: |
+          npm ci --ignore-scripts
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pgbouncer
+      - name: Rehearse direct and transaction-pooled TLS on the exact event head
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REGISTER_TEST_REQUIRE_PGBOUNCER: '1'
+        run: |
+          {
+            actual_head="$(git rev-parse HEAD)"
+            printf 'Event %s\nEvent head %s\nChecked-out head %s\n' "$GITHUB_EVENT_NAME" "$EXPECTED_HEAD" "$actual_head"
+            test "$actual_head" = "$EXPECTED_HEAD"
+            if test -n "$EXPECTED_BASE"; then
+              merge_base="$(git merge-base "$EXPECTED_BASE" "$actual_head")"
+              printf 'PR base %s\nMerge base %s\n' "$EXPECTED_BASE" "$merge_base"
+            else
+              printf 'Push previous ref %s\nHead parents %s\n' "$PUSH_BEFORE" "$(git show -s --format=%P HEAD)"
+            fi
+            printf 'Runner image %s %s\n' "$ImageOS" "$ImageVersion"
+            node --version
+            npm --version
+            docker version --format 'Docker server {{.Server.Version}}'
+            openssl version
+            REGISTER_TEST_PGBOUNCER="$(command -v pgbouncer)"
+            export REGISTER_TEST_PGBOUNCER
+            "$REGISTER_TEST_PGBOUNCER" --version
+            npm run test:register-postgres
+          } 2>&1 | tee "$RUNNER_TEMP/register-postgres-evidence.txt"
+      - name: Show the rehearsal transcript on the run summary
+        if: always()
+        run: |
+          transcript="$RUNNER_TEMP/register-postgres-evidence.txt"
+          if test -f "$transcript"; then
+            {
+              echo '## Register PostgreSQL TLS evidence'
+              echo
+              echo '~~~text'
+              cat "$transcript"
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+            evidence="$(cat "$transcript")"
+            evidence="${evidence//%/%25}"
+            evidence="${evidence//$'\r'/%0D}"
+            evidence="${evidence//$'\n'/%0A}"
+            printf '::notice title=Register PostgreSQL TLS evidence::%s\n' "$evidence"
+          fi
+      - name: Upload the rehearsal transcript
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: register-postgres-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/register-postgres-evidence.txt
+          if-no-files-found: ignore
+          retention-days: 14
