@@ -80,6 +80,31 @@ assert_clean() {
   test "$(python migrations/run.py)" = 'Applied 0 of 9 migrations'
 }
 
+assert_core_membership_refusals() {
+  local phase=$1 schema_before
+  schema_before=$(docker exec "$container" pg_dump -U postgres -d "$db" --schema-only --restrict-key=FixtureSchema)
+  sql -c 'CREATE ROLE fixture_untrusted LOGIN'
+  sql -c 'GRANT finance_migrator TO fixture_untrusted WITH ADMIN FALSE, INHERIT FALSE, SET TRUE'
+  refused 'managed scoped membership refused'
+  sql -c 'REVOKE finance_migrator FROM fixture_untrusted; GRANT finance_migrator TO fixture_untrusted WITH ADMIN TRUE, INHERIT FALSE, SET FALSE'
+  refused 'managed scoped membership refused'
+  sql -c 'REVOKE finance_migrator FROM fixture_untrusted; GRANT fixture_untrusted TO finance_migrator WITH ADMIN FALSE, INHERIT TRUE, SET FALSE'
+  refused 'managed scoped membership refused'
+  sql -c 'DROP ROLE fixture_untrusted'
+  sql -c 'GRANT finance_migrator TO fixture_offline_provisioner WITH ADMIN TRUE, INHERIT FALSE, SET TRUE'
+  refused 'managed scoped membership refused'
+  sql -c 'REVOKE SET OPTION FOR finance_migrator FROM fixture_offline_provisioner'
+  sql -c 'GRANT finance_migrator TO easywind_scoped_operator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE GRANTED BY postgres'
+  refused 'managed scoped core SET grant refused'
+  sql -c 'REVOKE finance_migrator FROM easywind_scoped_operator GRANTED BY postgres'
+  test "$(docker exec "$container" pg_dump -U postgres -d "$db" --schema-only --restrict-key=FixtureSchema)" = "$schema_before"
+  test "$(sql -c 'SELECT xmin, ctid, * FROM public.schema_migrations ORDER BY version')" = "$core_before"
+  if [[ "$phase" == repeat ]]; then
+    test "$(sql -c 'SELECT xmin, ctid, * FROM easywind_scope.managed_install_receipt')" = "$receipt_before"
+  fi
+  echo "PASS $phase preflight refused unexpected core memberships and preserved schema and receipts"
+}
+
 failure='Managed scoped installation failed. Stop release and investigate privately.'
 refused 'managed scoped core ownership or receipts refused'
 MANAGED_SCOPED_HOST=ep-fictional-pooler.us-east-2.aws.neon.tech MANAGED_SCOPED_PORT=5432 \
@@ -101,10 +126,11 @@ refused 'managed scoped role refused'
 sql -c 'ALTER ROLE easywind_scoped_operator NOBYPASSRLS; CREATE ROLE fixture_untrusted; GRANT easywind_scoped_operator TO fixture_untrusted WITH ADMIN TRUE, INHERIT FALSE, SET FALSE'
 refused 'managed scoped membership refused'
 sql -c 'DROP ROLE fixture_untrusted'
-MANAGED_SCOPED_OFFLINE_PROVISIONER= refused 'managed scoped membership refused'
+MANAGED_SCOPED_OFFLINE_PROVISIONER= refused 'managed scoped core SET grant refused'
 sql -c 'SET ROLE fixture_offline_provisioner; REVOKE SET OPTION FOR finance_migrator FROM easywind_scoped_operator'
 refused 'managed scoped core SET grant refused'
 sql -c 'SET ROLE fixture_offline_provisioner; GRANT finance_migrator TO easywind_scoped_operator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE'
+assert_core_membership_refusals initial
 sql -c 'CREATE SCHEMA easywind_scope AUTHORIZATION finance_migrator'
 refused 'untracked managed scoped schema'
 sql -c 'DROP SCHEMA easywind_scope; CREATE ROLE easywind_opening_definer'
@@ -173,6 +199,7 @@ test "$(cat "$tmp/applied")" = 'Applied 6 of 6 managed scoped installation files
 cat "$tmp/applied"
 
 receipt_before=$(sql -c 'SELECT xmin, ctid, * FROM easywind_scope.managed_install_receipt')
+assert_core_membership_refusals repeat
 test "$(python "$runner")" = 'Applied 0 of 6 managed scoped installation files'
 test "$(sql -c 'SELECT xmin, ctid, * FROM easywind_scope.managed_install_receipt')" = "$receipt_before"
 test "$(sql -c 'SELECT xmin, ctid, * FROM public.schema_migrations ORDER BY version')" = "$core_before"

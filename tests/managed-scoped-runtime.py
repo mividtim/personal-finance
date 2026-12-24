@@ -151,6 +151,7 @@ with connect(CORE, "MIGRATION_PASSWORD") as core, connect(OPERATOR, "MANAGED_SCO
     provision_synthetic(core, operator)
     for name in ("read", *WRAPPERS):
         with connect(f"fixture_{name}") as caller:
+            denies(caller, "42501", "SET ROLE finance_migrator")
             for capability, (definer, _, invocation) in WRAPPERS.items():
                 denies(caller, "42501", sql.SQL("SET ROLE {}").format(sql.Identifier(definer)))
                 if capability != name:
@@ -164,7 +165,7 @@ with connect(CORE, "MIGRATION_PASSWORD") as core, connect(OPERATOR, "MANAGED_SCO
                 "SELECT public.edit_scheduled_entry(NULL,NULL,NULL,NULL,NULL,NULL)",
             ):
                 denies(caller, "42501", statement)
-    print("PASS five TLS runtime logins cannot assume definers, invoke native writes, access metadata or create DDL")
+    print("PASS five TLS runtime logins cannot assume core owner or definers, invoke native writes, access metadata or create DDL")
 
     with connect("fixture_read") as caller:
         assert caller.execute("SELECT id FROM public.read_scheduled_entries('synthetic-primary')").fetchall() == [

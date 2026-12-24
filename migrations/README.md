@@ -162,17 +162,21 @@ It verifies the authenticated PostgreSQL 18 primary session.
 | MANAGED_SCOPED_EXPECTED_TARGET | Independently protected literal `easywind_scoped_operator@host:port/database` |
 | MANAGED_SCOPED_CA | Trusted CA bundle for verify-full |
 | MANAGED_SCOPED_PASSWORD | Offline operator secret, supplied only to the process |
-| MANAGED_SCOPED_OFFLINE_PROVISIONER | Omit if the operator has no members. Otherwise specify the exact separate offline CREATEROLE login whose automatic creator membership administers the operator. |
+| MANAGED_SCOPED_OFFLINE_PROVISIONER | If a non-superuser created the core and operator logins, specify that exact separate offline CREATEROLE login. Otherwise omit this value. |
 
 The existing `finance_migrator` login owns the database, core objects and can
 administer the `public` schema. It has no membership in an administrative role.
 The dedicated operator has `LOGIN NOINHERIT CREATEROLE` and no superuser,
 CREATEDB, REPLICATION or BYPASSRLS attribute. Its preexisting grant of
-`finance_migrator` has SET true, INHERIT false and ADMIN false. The optional
-offline provisioner can hold the PostgreSQL bootstrap-granted ADMIN-only
-membership in the operator. Keep both offline identities outside CI, routine
-release and runtime. No other grants to or from the operator are allowed
-by this bootstrap.
+`finance_migrator` has SET true, INHERIT false and ADMIN false. The issuer is
+the designated offline provisioner when configured, or PostgreSQL's
+bootstrap role otherwise. The designated provisioner holds exactly the
+bootstrap-granted ADMIN-only memberships in both logins. Those memberships
+give no direct SET or inherited owner privileges. ADMIN can issue new grants,
+so keep the provisioner and operator credentials offline. The bootstrap
+validates memberships in both directions for the core owner and operator
+before initial application and before a repeat. Runtime and other release
+logins have no membership in the core owner.
 
 The bootstrap pins both manifests and executes the six reviewed optional SQL
 files in order inside the core advisory lock and one transaction. The core
@@ -212,6 +216,8 @@ the core owner can administer `public` and alter the existing routines, and
 that the provider permits the exact temporary role membership, schema grant,
 owner transfer and matching revocations. Check that the automatic memberships
 have the expected options and the bootstrap grantor (OID 10 in PostgreSQL 18).
+Separately verify that the provider can supply the exact inbound and outbound
+core-owner membership graph and the expected issuer of the operator's SET grant.
 Check for provider ACLs, default ACLs and event
 triggers that cause the bootstrap to refuse. Confirm direct endpoint TLS and
 the separate caller-side logging preflight for write wrappers.

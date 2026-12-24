@@ -62,7 +62,7 @@ def check_authority(conn, provisioner, installed):
             "managed scoped role refused")
 
     # The optional provisioner is a separate offline administrator of the
-    # operator login. A PostgreSQL role's automatic creator grant is ADMIN only.
+    # operator and core logins. Automatic creator grants are ADMIN only.
     if provisioner:
         require(conn.execute("""
             SELECT EXISTS (
@@ -73,21 +73,22 @@ def check_authority(conn, provisioner, installed):
 
     memberships = conn.execute("""
         SELECT parent.rolname, member.rolname, m.admin_option, m.inherit_option,
-               m.set_option, m.grantor = 10 AS bootstrap_grant
+               m.set_option, CASE WHEN m.grantor = 10 THEN '' ELSE grantor.rolname END
         FROM pg_auth_members m
         JOIN pg_roles parent ON parent.oid = m.roleid
         JOIN pg_roles member ON member.oid = m.member
-        WHERE parent.rolname = %s OR member.rolname IN (%s, %s)
+        JOIN pg_roles grantor ON grantor.oid = m.grantor
+        WHERE parent.rolname IN (%s, %s) OR member.rolname IN (%s, %s)
            OR parent.rolname = ANY(%s) OR member.rolname = ANY(%s)
-    """, (OPERATOR, OPERATOR, ROLE, DEFINERS, DEFINERS)).fetchall()
+    """, (OPERATOR, ROLE, OPERATOR, ROLE, DEFINERS, DEFINERS)).fetchall()
     core_edges = [edge for edge in memberships if edge[:2] == (ROLE, OPERATOR)]
-    require(len(core_edges) == 1 and core_edges[0][2:5] == (False, False, True),
-            "managed scoped core SET grant refused")
-    expected = {core_edges[0]}
+    core_edge = (ROLE, OPERATOR, False, False, True, provisioner)
+    require(core_edges == [core_edge], "managed scoped core SET grant refused")
+    expected = {core_edge}
     if provisioner:
-        expected.add((OPERATOR, provisioner, True, False, False, True))
+        expected.update((role, provisioner, True, False, False, "") for role in (OPERATOR, ROLE))
     if installed:
-        expected.update((definer, OPERATOR, True, False, False, True) for definer in DEFINERS)
+        expected.update((definer, OPERATOR, True, False, False, "") for definer in DEFINERS)
     require(len(memberships) == len(expected) and set(memberships) == expected,
             "managed scoped membership refused")
     require(conn.execute("""
