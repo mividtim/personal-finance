@@ -10,6 +10,15 @@ if (routes.version !== 3 || routes.routes[0].dest !== '/index') throw new Error(
 const fn = join(output, 'functions/index.func')
 const config = JSON.parse(readFileSync(join(fn, '.vc-config.json')))
 const {default: handler} = await import(pathToFileURL(join(fn, config.handler)))
-const server = createServer({cert: readFileSync(cert), key: readFileSync(key)}, handler)
+const server = createServer({cert: readFileSync(cert), key: readFileSync(key)}, (req, res) => {
+  if (req.url?.startsWith('/icons/')) {
+    res.once('finish', () => {
+      if (res.statusCode === 200) {
+        process.stdout.write('svg served\n')
+      }
+    })
+  }
+  return handler(req, res)
+})
 server.listen(Number(port), '127.0.0.1', () => process.stdout.write('ready\n'))
 process.on('SIGTERM', () => server.close())

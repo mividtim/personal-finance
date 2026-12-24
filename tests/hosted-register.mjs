@@ -253,18 +253,33 @@ try {
   stage = 'Chromium edits through packaged HTTPS entry'
   const spki = new X509Certificate(certificate).publicKey.export({type: 'spki', format: 'der'})
   browser = await chromium.launch({
-    executablePath: process.env.HOSTED_TEST_CHROMIUM,
+    ...(process.env.HOSTED_TEST_CHROMIUM ?
+      {executablePath: process.env.HOSTED_TEST_CHROMIUM} : {channel: 'chromium'}),
     args: ['--no-proxy-server', '--host-resolver-rules=MAP ' + authority + ' 127.0.0.1, MAP * ~NOTFOUND',
       '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64')],
   })
   const page = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
-  const iconResponse = page.waitForResponse(response => response.url() === origin + icon)
-  await page.goto(origin + '/?statement=2034-01-15')
-  const svg = await iconResponse
-  assert.equal(svg.status(), 200)
-  assert.match(svg.headers()['content-type'], /^image\/svg\+xml/)
-  assert.match(await svg.text(), /<svg\b/)
-  assert.equal(await page.locator('link[rel=icon]').getAttribute('href'), icon)
+  stage = 'Chromium native favicon through packaged HTTPS entry'
+  const nativeIcon = once(app.stdout, 'data', {signal: AbortSignal.timeout(12_000)}).catch(() => [])
+  {
+    const navigation = await page.goto(origin + '/?statement=2034-01-15')
+    assert.equal(navigation.status(), 200)
+    assert.equal(await page.locator('link[rel=icon]').getAttribute('href'), icon)
+    // Decode the page's favicon resource in Chromium even when a browser mode
+    // omits its own tab-icon fetch.
+    await page.evaluate(async () => {
+      const image = new Image()
+      image.src = document.querySelector('link[rel=icon]').href
+      await image.decode()
+    })
+    const [served] = await nativeIcon
+    assert.ok(served?.toString().includes('svg served'))
+  }
+  const svg = await call(icon)
+  assert.equal(svg.status, 200)
+  assert.match(svg.headers['content-type'], /^image\/svg\+xml/)
+  assert.match(svg.body, /<svg\b/)
+  stage = 'Chromium edits and recomputes the packaged register'
   await page.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending -$1.09 ·'))
   await page.getByRole('button', {name: 'Edit Fictional edit'}).click()
   await page.locator('#entry input[name=description]').fill(secretMemo)
