@@ -45,3 +45,5 @@ jobs:
           fi
           python --version
           bash tests/scoped-install.sh
+      - name: Rehearse managed bootstrap as a non-superuser on disposable TLS PostgreSQL
+        run: bash tests/managed-scoped-install.sh

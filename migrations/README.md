@@ -142,3 +142,92 @@ Installing optional RLS and wrappers deliberately changes public definitions.
 The unmodified core-only runner thereafter refuses that database as schema
 drift. A future core migration on an already scoped database needs a reviewed
 compatibility plan. Finish the core-only sequence before invoking this command.
+
+## Offline managed PostgreSQL 18 bootstrap
+
+`python migrations/install_managed_scoped.py` is a separate, one-time bootstrap
+for an empty, dedicated database with verified core 001–009. Keep the operator
+credential offline and run the command from an independently reviewed immutable
+checkout during a maintenance window with app connections, provisioning and
+other DDL writers stopped. The command accepts verify-full TLS on a direct
+Neon DNS endpoint at port 5432 or loopback TCP for the disposable rehearsal.
+It verifies the authenticated PostgreSQL 18 primary session.
+
+| Variable | Required value |
+| --- | --- |
+| MANAGED_SCOPED_HOST | Direct `ep-…neon.tech` DNS hostname or `127.0.0.1` for the fixture |
+| MANAGED_SCOPED_PORT | 5432 on Neon or the fixture port |
+| MANAGED_SCOPED_DATABASE | Exact lowercase database identifier |
+| MANAGED_SCOPED_USER | `easywind_scoped_operator` |
+| MANAGED_SCOPED_EXPECTED_TARGET | Independently protected literal `easywind_scoped_operator@host:port/database` |
+| MANAGED_SCOPED_CA | Trusted CA bundle for verify-full |
+| MANAGED_SCOPED_PASSWORD | Offline operator secret, supplied only to the process |
+| MANAGED_SCOPED_OFFLINE_PROVISIONER | If a non-superuser created the core and operator logins, specify that exact separate offline CREATEROLE login. Otherwise omit this value. |
+
+The existing `finance_migrator` login owns the database, core objects and can
+administer the `public` schema. It has no membership in an administrative role.
+The dedicated operator has `LOGIN NOINHERIT CREATEROLE` and no superuser,
+CREATEDB, REPLICATION or BYPASSRLS attribute. Its preexisting grant of
+`finance_migrator` has SET true, INHERIT false and ADMIN false. The issuer is
+the designated offline provisioner when configured, or PostgreSQL's
+bootstrap role otherwise. The designated provisioner holds exactly the
+bootstrap-granted ADMIN-only memberships in both logins. Those memberships
+give no direct SET or inherited owner privileges. ADMIN can issue new grants,
+so keep the provisioner and operator credentials offline. The bootstrap
+validates memberships in both directions for the core owner and operator
+before initial application and before a repeat. Runtime and other release
+logins have no membership in the core owner.
+
+The bootstrap pins both manifests and executes the six reviewed optional SQL
+files in order inside the core advisory lock and one transaction. The core
+owner performs the ACL, schema and RLS changes. The offline operator executes
+the four `CREATE ROLE` statements. Each definer temporarily receives CREATE
+on `public` and the core owner temporarily receives SET-only membership for
+the reviewed ownership transfer. The new owner revokes PUBLIC execution.
+The transaction revokes both temporary grants before commit. The four
+NOLOGIN definers retain their reviewed object and column grants. PostgreSQL
+18 automatically grants each definer back to its creator with ADMIN true,
+SET false and INHERIT false. That grant belongs to PostgreSQL's bootstrap
+role. The bootstrap verifies those are the only definer memberships. The
+offline operator can issue another grant by virtue of ADMIN, so access to that
+credential is privileged even though an immediate `SET ROLE` fails.
+
+The private `easywind_scope.managed_install_receipt`, owned by `finance_migrator`,
+records the pinned optional manifest, original core fingerprint and final
+public and scoped catalog fingerprints. A same-input repeat before
+provisioning verifies the receipt and exits without writing it. Existing
+roles, untracked schema, forced RLS, unexpected memberships or ACLs, nonempty
+core tables or mismatched receipts require investigation. The core ledger and its drift
+guard retain their existing contract. Runtime provisioning and the first
+opening are separate. PER-138 covers repeat releases after provisioning.
+
+Run `bash tests/managed-scoped-install.sh` with the dependencies above to
+reproduce the PostgreSQL 18.6 disposable rehearsal. The fixture uses
+superuser access to set up the cluster and to inspect or inject hostile state.
+The core migration and managed bootstrap use their actual non-superuser
+logins over verified TLS. The runtime checks use synthetic rows and logins.
+
+### Provider preflight
+
+Verify this precise role graph and ownership in a separately authorized
+disposable provider environment before considering use. Confirm that SQL
+provisioning can supply an isolated operator and restricted core owner, that
+the core owner can administer `public` and alter the existing routines, and
+that the provider permits the exact temporary role membership, schema grant,
+owner transfer and matching revocations. Check that the automatic memberships
+have the expected options and the bootstrap grantor (OID 10 in PostgreSQL 18).
+Separately verify that the provider can supply the exact inbound and outbound
+core-owner membership graph and the expected issuer of the operator's SET grant.
+Check for provider ACLs, default ACLs and event
+triggers that cause the bootstrap to refuse. Confirm direct endpoint TLS and
+the separate caller-side logging preflight for write wrappers.
+
+Neon Console and API roles can inherit `neon_superuser`, a managed role whose
+permissions and ownership behavior differ from a PostgreSQL superuser. Use
+the documented provider permissions to evaluate the proposed role shape.
+The evidence here is PostgreSQL 18.6 on a disposable cluster. Live Neon
+compatibility and the provider-specific preflight remain unverified.
+See [Neon roles and permissions](https://neon.com/docs/manage/roles#the-neon_superuser-role),
+[Neon import ownership](https://neon.com/docs/import/migrate-from-postgres#database-object-ownership-considerations),
+[PostgreSQL 18 ALTER FUNCTION](https://www.postgresql.org/docs/18/sql-alterfunction.html),
+and [PostgreSQL 18 role attributes](https://www.postgresql.org/docs/18/role-attributes.html).
