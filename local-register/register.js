@@ -16,6 +16,7 @@ const openingStatus = document.querySelector('#opening-status')
 const checkDetails = document.querySelector('#check-details')
 const checkList = document.querySelector('#check-list')
 const rangeForm = document.querySelector('#forecast-range')
+const signedRange = rangeForm?.hasAttribute('data-signed-range')
 const worksheetPanel = document.querySelector('#worksheet-preview')
 const worksheetButton = worksheetPanel?.querySelector('button')
 const worksheetStatus = worksheetPanel?.querySelector('output')
@@ -61,7 +62,7 @@ const purchaseForm = purchasePanel?.querySelector('form')
 const purchaseFields = purchaseForm?.querySelector('fieldset')
 const purchaseOutput = purchasePanel?.querySelector('output')
 const purchaseResults = purchasePanel?.querySelector('table')
-const forecastReserve = BigInt(purchasePanel?.dataset.reserve ?? '50000')
+const defaultReserve = BigInt(purchasePanel?.dataset.reserve ?? '50000')
 let purchaseGeneration = 0
 function clearPurchaseResults() {
   if (!purchasePanel) return
@@ -145,6 +146,10 @@ async function refreshSavedCloses() {
 let params = new URL(location.href).searchParams
 let selected = params.get('statement') ?? ''
 const hasRange = () => params.has('end')
+const signedRangeRequested = () => signedRange && params.size > 0
+rangeForm?.addEventListener('input', () => {
+  if (signedRangeRequested()) clearForecast('Apply the date range to check the forecast.')
+})
 if (rangeForm && hasRange()) {
   rangeForm.elements.close.value = selected
   rangeForm.elements.end.value = params.get('end')
@@ -233,6 +238,9 @@ async function refresh(compare = false, purchaseOptions = null) {
   save.disabled = true
   // Clear verified figures before attempting to revalidate the database snapshot.
   if (selected || hasRange()) clearForecast('Checking statement close…')
+  const readOnly = signedRangeRequested()
+  const forecastReserve = readOnly ? 100000n : defaultReserve
+  if (readOnly) form.hidden = true
   const recheckPurchase = purchaseGeneration
   let purchaseApplicable = false
   try {
@@ -240,17 +248,18 @@ async function refresh(compare = false, purchaseOptions = null) {
     const requestedPayoff = !!payoffOptIn?.checked && hasRange() &&
       rangeForm.elements.close.value === selected && rangeForm.elements.end.value === params.get('end')
     const query = new URLSearchParams(params)
-    query.delete('cardPayoff') // URL alone never opts in.
+    if (!signedRange) query.delete('cardPayoff') // URL alone never opts in.
     if (requestedPayoff) query.set('cardPayoff', '1')
     if (compare) query.set('worksheet', 'auto')
     const response = await fetch('/register-state?' + query)
-    if (hasRange() && response.status === 400) {
-      clearForecast('Enter a valid statement close and a later end date, up to 366 projected days. No forecast shown.')
-      save.disabled = false
+    if ((hasRange() || readOnly) && response.status === 400) {
+      clearForecast(readOnly ? 'Approved forecast range unavailable. Choose a saved close and an eligible end date. No forecast shown.' :
+        'Enter a valid statement close and a later end date, up to 366 projected days. No forecast shown.')
+      save.disabled = readOnly
       return
     }
     if (!response.ok) throw new Error('Read failed')
-    const {entries, closes, checks, worksheet, monthly, cardPayoff} = await response.json()
+    const {entries, closes, checks, needsReview, worksheet, monthly, cardPayoff} = await response.json()
     openingChoice.replaceChildren(new Option('Fictional sample balance ($1,000.00)', ''))
     for (const close of closes) {
       openingChoice.add(new Option(close.date + (close.balance === null ? ' (needs review)' : ''), close.date))
@@ -261,7 +270,7 @@ async function refresh(compare = false, purchaseOptions = null) {
     const valid = !selected || (checkpoint && checkpoint.balance !== null)
     const opening = !selected ? 100000n : valid ? BigInt(checkpoint.balance) : null
     const tracked = new Map(checks.filter(check => check.id !== null).map(check => [check.id, check]))
-    const review = checks.some(check => ['unresolved-posting', 'assumption-needs-review'].includes(check.state))
+    const review = needsReview || checks.some(check => ['unresolved-posting', 'assumption-needs-review'].includes(check.state))
     const descriptions = new Map(entries.map(entry => [entry.id, entry.description]))
     const checkLabels = {
       outstanding: 'Outstanding',
@@ -272,11 +281,14 @@ async function refresh(compare = false, purchaseOptions = null) {
     }
     checkList.replaceChildren(...checks.map(check => {
       const item = document.createElement('li')
+      const assumed = check.assumed ?? (check.state === 'outstanding' ? check.date : null)
+      const posted = check.posted ?? (check.state === 'posted' ? check.date : null)
       item.textContent = [
-        check.id === null ? 'Ledger posting ' + check.source : descriptions.get(check.id) ?? check.id,
+        check.id === null ? (check.source ? 'Ledger posting ' + check.source : 'Unmatched posting') :
+          descriptions.get(check.id) ?? check.id,
         checkLabels[check.state],
-        check.assumed && 'Estimated clearing ' + check.assumed,
-        check.posted && 'Posted ' + check.posted,
+        assumed && 'Estimated clearing ' + assumed,
+        posted && 'Posted ' + posted,
       ].filter(Boolean).join(' · ')
       return item
     }))
@@ -287,11 +299,14 @@ async function refresh(compare = false, purchaseOptions = null) {
     // Where a check has no intraday order, apply its debit before scheduled
     // effects on the same day so the running low is not overstated.
     const sourceRank = entry => entry.sourceId?.[0] === 'monthly-checking' ? 1 : 0
+    // The signed snapshot excludes tracked checks from its scheduled rows.
+    const checkEffects = readOnly ? checks.filter(check => check.date !== null && check.delta !== null)
+      .map(check => ({id:check.id, description:check.id, date:check.date, delta:check.delta, position:'0'})) : []
     const display = entries.map(entry => {
       const check = tracked.get(entry.id)
       const sourceId = [check ? 'tracked-check' : 'manual-scheduled', entry.id]
       return {...entry, sourceId, ...(check?.date ? {date:check.date, delta:check.delta} : {})}
-    }).concat((monthly ?? []).map(({id, date, delta, skipped}) => ({
+    }).concat(checkEffects, (monthly ?? []).map(({id, date, delta, skipped}) => ({
       sourceId:id, date, delta, skipped, description:'Monthly debit: ' + id[2],
     }))).sort((a, b) => {
       if (a.date !== b.date) return a.date < b.date ? -1 : 1
@@ -335,6 +350,10 @@ async function refresh(compare = false, purchaseOptions = null) {
           button.onclick = () => changeMonthlyOccurrence(entry)
           action.append(button)
         } else action.textContent = 'Read only'
+        return row
+      }
+      if (readOnly) {
+        row.insertCell().textContent = 'Read only'
         return row
       }
       const edit = document.createElement('button')
@@ -415,7 +434,8 @@ async function refresh(compare = false, purchaseOptions = null) {
       const status = minimum < 0n ? 'Overdraft' : minimum < forecastReserve ? 'Below reserve' : 'On target'
       const omitted = selected ? entries.filter(entry => !entry.cancelled && !tracked.has(entry.id) && entry.date <= selected).length : 0
       const limitedScope = checks.length ? 'Tracked checks plus future scheduled items only.' : 'Future scheduled items only.'
-      scopeNote.textContent = selected ? limitedScope + (Array.isArray(monthly) ? ' Includes saved monthly debits.' : '') + ' This is not verified spendable cash.' +
+      scopeNote.textContent = selected ? (readOnly ? 'Read-only forecast. ' : '') + limitedScope +
+        (Array.isArray(monthly) ? ' Includes saved monthly debits.' : '') + ' This is not verified spendable cash.' +
         (omitted ? ' Scheduled entries on or before the close not included: ' + omitted +
           '. They may still be outstanding.' : '') : ''
       scopeNote.hidden = !selected
@@ -448,7 +468,7 @@ async function refresh(compare = false, purchaseOptions = null) {
     }
     document.querySelector('#default-horizon').textContent = (hasRange() ? 'Custom forecast range' : '2034 forecast') +
       ' · Reserve ' + formatExactUsdCents(forecastReserve)
-    save.disabled = false
+    save.disabled = readOnly
     return entries
   } finally {
     await refreshSavedCloses()
@@ -606,6 +626,7 @@ function renderWorksheet(worksheet, opening, saved, entries, effects) {
 
 form.onsubmit = async event => {
   event.preventDefault()
+  if (signedRangeRequested()) return
   if (save.disabled || changingRehearsal || (editOnly && !editing)) return
   let data = pending
   if (!data) {

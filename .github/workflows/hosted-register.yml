@@ -1,0 +1,57 @@
+name: Packaged synthetic hosted register
+on:
+  pull_request:
+    paths:
+      - 'hosted/**'
+      - 'src/server/**'
+      - 'src/favicon.ts'
+      - 'local-register/signed-register-html.mjs'
+      - 'local-register/candidate-forecast.mjs'
+      - 'local-register/candidate-config.mjs'
+      - 'local-register/candidate-statement-import.*'
+      - 'web/csv-parser.js'
+      - 'db/optional/candidate-forecast-read.sql'
+      - 'db/optional/candidate-statement-import.sql'
+      - 'tests/restricted-pg18-role.sql'
+      - 'release-config/**'
+      - 'config/**'
+      - 'tests/hosted-*.mjs'
+      - 'package*.json'
+      - '.github/workflows/hosted-register.yml'
+permissions:
+  contents: read
+jobs:
+  hosted-register:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install runtime and browser tools
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          bash tests/install-release-config-tools.sh "$RUNNER_TEMP/per-115-tools"
+      - name: Rehearse the packaged Node entry
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+            uname -srmo
+            node --version
+            npx playwright --version
+            node tests/hosted-register.mjs "$RUNNER_TEMP/per-115-tools"
+          } 2>&1 | tee "$RUNNER_TEMP/hosted-register.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-register-transcript
+          path: ${{ runner.temp }}/hosted-register.txt
