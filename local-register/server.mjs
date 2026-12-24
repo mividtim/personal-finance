@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { candidateOwnerConfig } from './candidate-owner.mjs'
 import { calendarDay, candidateConfig } from './candidate-config.mjs'
 import { candidateForecastResult, forecastRange, maxForecastDays } from './candidate-forecast.mjs'
-import { createStatementImport, importCapability } from './candidate-statement-import.mjs'
+import { createPsqlStatementImport, importCapability } from './candidate-statement-import.mjs'
 import { worksheetPreview } from './worksheet-preview.mjs'
 import { cardPayoffSummary } from './card-payoff-summary.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
@@ -123,7 +123,7 @@ BEGIN READ ONLY;
   if (!result.trim()) throw new Error('Candidate operation did not execute.')
   return result
 }
-const statementImport = candidate?.statementImport ? await createStatementImport(
+const statementImport = candidate?.statementImport ? createPsqlStatementImport(
   (statement, encodedInput) => candidateSql(statement, ':payload', {}, {encodedInput})
 ) : null
 async function sql(query, params = {}, privateRehearsal = false) {
@@ -377,10 +377,8 @@ const server = createServer(async (req, res) => {
         content = withoutRehearsal(content)
       }
       if (candidate && assetPath === '/') {
-        if (statementImport) content = content.replace('<h2>Scheduled entries and tracked check effects</h2>',
-          '<p><a href="/statement-import">Import a fictional statement</a></p><h2>Scheduled entries and tracked check effects</h2>')
         content = signedRegisterOptions(content, {
-          create: candidate.create, forecast: candidateForecast, label: candidate.create ?
+          create: candidate.create, forecast: candidateForecast, statementImport, label: candidate.create ?
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.'
         })
       }

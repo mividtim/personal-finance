@@ -61,6 +61,22 @@ register uses the existing read-only range display. When the capability is
 absent, the picker and range are disabled and the fixed 2034 register is
 available.
 
+PER-130 enables signed statement import when the same version 2 fixture
+configuration also supplies `fixtureHosting.statementImport.connectionUrl`.
+Forecast must be enabled. The import login must be distinct from the read,
+edit and forecast logins and use the same synthetic TLS listener. Its grants
+are database connect, public schema usage and execute on
+`candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb)`. The
+register shows the import link only when configured. The page, script, preview
+and confirm endpoints otherwise return 404 to admitted requests.
+
+The packaged handler reuses the signed statement form and CSV validator.
+Preview reconciles the rows and opening and closing amounts without contacting
+PostgreSQL. Confirm checks the preview digest against the submitted data and
+binds the validated batch through the managed TLS adapter. The SQL wrapper
+stages postings, the approved close and a replay receipt atomically. The
+saved-close link goes through the managed forecast reader.
+
 ## Evidence and remaining integration
 
 ```sh
@@ -77,13 +93,15 @@ manifest in a local HTTPS Node launcher. It checks admission, SVG MIME
 type, exact-cent state, browser edit, account isolation and restart. It also
 checks the approved December close, outstanding and matched check effects,
 January rollover, read-only behavior and request teardown through Chromium.
+The import case checks authorization and invalid payloads, no-write preview,
+rollback, concurrent replay, and exact postings and closes followed by a
+forecast in a fresh process.
 It uses separate restricted logins in a disposable PostgreSQL 18 container.
 The transcript records artifact and request results. The loopback launcher
 exercises the native Node entry and does not emulate Vercel's ingress.
 
-Signed statement import remains disabled pending PER-130. The SQL wrapper
-still uses the reviewed synthetic scope, with optional SQL changes tracked
-in PER-125 and actual account generalization in PER-126. Vercel routing and raw-header fidelity,
+The SQL wrapper uses the reviewed synthetic scope, with optional SQL changes
+tracked in PER-125 and actual account generalization in PER-126. Vercel routing and raw-header fidelity,
 upstream identity admission, runtime-only secret delivery, platform cold
 start, and Neon TLS and grants require separately authorized provider
 verification.
