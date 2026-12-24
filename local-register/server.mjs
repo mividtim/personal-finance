@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { candidateOwnerConfig } from './candidate-owner.mjs'
-import { candidateConfig } from './candidate-config.mjs'
+import { calendarDay, candidateConfig } from './candidate-config.mjs'
 import { worksheetPreview } from './worksheet-preview.mjs'
 import { cardPayoffSummary } from './card-payoff-summary.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
@@ -55,6 +55,8 @@ const purchaseTimingReserve = purchaseTimingRehearsal ?
 if (!/^\d{1,18}$/.test(purchaseTimingReserve)) throw new Error('Invalid fictional forecast reserve.')
 const monthlyLimit = 256
 const account = 'fictional-checking'
+const candidateForecast = candidate?.forecast
+const maxForecastDays = 366
 const db = candidate ?? {host:'127.0.0.1', port:dbPort, user:'postgres',
   database:'easywind_synthetic', password:'disposable-ci-only'}
 const origin = () => 'http://127.0.0.1:' + server.address().port
@@ -96,11 +98,15 @@ async function candidateWrite(edit, data) {
     : ':id :date :position :description :delta'
   return candidateSql(statement, bind, data)
 }
-async function candidateSql(statement, bind, data = {}) {
+async function candidateSql(statement, bind, data = {}, readOnly = false) {
   const result = await sql(candidateLogSafe + String.raw` \gset
 \if :candidate_log_safe
-` + statement + ' ' + String.raw`\bind ` + bind + String.raw`
+` + (readOnly ? String.raw`\set QUIET on
+\set VERBOSITY sqlstate
+BEGIN READ ONLY;
+` : '') + statement + ' ' + String.raw`\bind ` + bind + String.raw`
 \g
+` + (readOnly ? 'COMMIT;\n' : '') + String.raw`
 \endif
 `, data)
   if (!result.trim()) throw new Error('Candidate operation did not execute.')
@@ -177,6 +183,29 @@ const readEligibleCloses = () => sql(`
     ORDER BY period_end DESC LIMIT 24
   ) AS eligible;`)
 
+async function readCandidateForecast(statement = null, end = null) {
+  const scope = candidateForecast
+  const range = statement !== null
+  const query = 'SELECT public.candidate_forecast_snapshot($1, $2, $3, ' +
+    (range ? '$4, $5)' : 'NULL, NULL)')
+  const result = JSON.parse(await candidateSql(query,
+    ':account :firstClose :lastDay' + (range ? ' :statement :end' : ''),
+    {...scope, ...(range ? {statement, end} : {})}, true))
+  if (result.scope?.version !== 1 || result.scope.maxProjectedDays !== maxForecastDays ||
+      result.scope.account !== scope.account || result.scope.firstClose !== scope.firstClose ||
+      result.scope.lastDay !== scope.lastDay) throw new Error('Candidate forecast scope mismatch.')
+  if (!range) {
+    if (!Array.isArray(result.closes)) throw new Error('Candidate forecast picker unavailable.')
+    return result.closes
+  }
+  if (result.opening !== statement || result.ending !== end || !/^-?\d+$/.test(result.openingBalance ?? '') ||
+      typeof result.needsReview !== 'boolean' || !Array.isArray(result.scheduled) || !Array.isArray(result.checks)) {
+    throw new Error('Candidate forecast snapshot unavailable.')
+  }
+  return {entries:result.scheduled, checks:result.checks, needsReview:result.needsReview,
+    closes:[{date:result.opening, balance:result.openingBalance}]}
+}
+
 const readRange = (statement, end) => sql(`
   WITH bounds AS (SELECT $1::text AS account, $2::date AS opening, $3::date AS ending),
   selected_close AS (
@@ -217,14 +246,6 @@ const readRange = (statement, end) => sql(`
 ` + String.raw`\bind :account :statement :end
 \g
 `, {statement, end}, monthlyRehearsal)
-
-// Both dates are UTC calendar dates. The opening close is excluded;
-// the end date is included, with at most 366 projected days.
-function calendarDay(value) {
-  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return NaN
-  const time = Date.parse(value)
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0,10) === value ? time : NaN
-}
 
 async function body(req) {
   let raw = ''
@@ -355,31 +376,57 @@ const server = createServer(async (req, res) => {
           .replace('<script src="/statement-rehearsal.js"></script>', '')
       }
       if (candidate && assetPath === '/') {
-        content = content.replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
-          .replace('Local PostgreSQL test only.', candidate.create ?
+        content = content.replace('Local PostgreSQL test only.', candidate.create ?
             'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
+        if (candidateForecast) {
+          content = content.replace('<form id="opening-form">', '<form id="opening-form" hidden>')
+            .replace('<form id="forecast-range">', '<form id="forecast-range" data-signed-range>')
+            .replace('<input name="close" type="date" disabled>',
+              `<input name="close" type="date" min="${candidateForecast.firstClose}" max="${candidateForecast.lastDay}" disabled>`)
+            .replace('<input name="end" type="date" disabled>',
+              `<input name="end" type="date" min="${candidateForecast.firstClose}" max="${candidateForecast.lastDay}" disabled>`)
+            .replace('  <button disabled>Apply date range</button>',
+              '  <button disabled>Apply date range</button> <a href="/">Return to the 2034 register</a>')
+        } else {
+          content = content.replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
+        }
         if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
       }
       if ((candidate || owner) && assetPath === '/') {
         content = content.replace(/<section id="worksheet-preview"[^>]*>[\s\S]*?<\/section>/, '')
-          .replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
+        if (!candidateForecast) content = content.replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
       }
       return send(200, content, mime + '; charset=utf-8')
     }
     if (req.url === '/saved-statement-closes') {
-      if (candidate || owner) return send(404, {error:'Not found.'})
+      if ((candidate || owner) && !candidateForecast) return send(404, {error:'Not found.'})
       if (req.method !== 'GET') return send(405, {error:'Method not allowed.'})
+      if (candidateForecast) return send(200, await readCandidateForecast())
       return send(200, JSON.parse(await readEligibleCloses()))
     }
     if ((req.url === '/register-state' || req.url.startsWith('/register-state?')) && req.method === 'GET') {
       const params = new URL(req.url, origin()).searchParams
       const requested = params.get('statement') ?? ''
       if (params.has('cardPayoff') && !cardPayoffRehearsal) return send(404, {error:'Not found.'})
+      if (candidateForecast && params.size) {
+        const end = params.get('end')
+        const days = (calendarDay(end) - calendarDay(requested)) / 86400000
+        const refused = () => send(400, {error:'Invalid or unavailable forecast range.'})
+        if (params.size !== 2 || params.getAll('statement').length !== 1 || params.getAll('end').length !== 1 ||
+            !Number.isInteger(days) || days < 1 || days > maxForecastDays ||
+            requested < candidateForecast.firstClose || end > candidateForecast.lastDay) return refused()
+        try {
+          return send(200, await readCandidateForecast(requested, end))
+        } catch (error) {
+          if (/\bERROR:\s+22023\b/.test(error.stderr ?? '')) return refused()
+          throw error
+        }
+      }
       if (params.has('end')) {
         const end = params.get('end')
         const days = (calendarDay(end) - calendarDay(requested)) / 86400000
         if (candidate || params.getAll('statement').length !== 1 || params.getAll('end').length !== 1 ||
-            !Number.isInteger(days) || days < 1 || days > 366) {
+            !Number.isInteger(days) || days < 1 || days > maxForecastDays) {
           return send(400, {error:'Invalid or unavailable forecast range.'})
         }
         const worksheet = params.has('worksheet')
@@ -656,6 +703,7 @@ if (candidate) {
       if (capability.trim() !== 't') throw new Error()
     }
     if ((await sql(candidateLogSafe + ';')).trim() !== 't') throw new Error()
+    if (candidateForecast) await readCandidateForecast()
     await readRegister('')
   } catch {
     throw new Error('Candidate database connection or role rejected.')

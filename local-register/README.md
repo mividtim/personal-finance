@@ -209,8 +209,33 @@ account's close. Invalid ranges and unavailable or review-required closes show
 no forecast; the app does not substitute the fictional sample balance.
 Use **Apply opening** to return to the original fixture horizon. No date range
 changes the schedule write policy or enables stateful reads on the static demo.
-The signed-owner candidate still uses its fixed 2034 scope; it does not accept
-custom ranges.
+The signed-owner candidate uses its fixed 2034 scope by default.
+
+#### Signed-owner candidate date range (synthetic PostgreSQL 18)
+
+For a disposable rehearsal, provision the optional
+`db/optional/candidate-forecast-read.sql` after migrations 001–007. Grant
+`EXECUTE` on `public.candidate_forecast_snapshot(text,date,date,date,date)`
+to the dedicated candidate login. Keep the existing 2034 schedule-write scope.
+Opt in on the signed candidate process with
+`SCHEDULE_CANDIDATE_FORECAST_READ='{"account":"fictional-checking","firstClose":"2033-12-31","lastDay":"2035-12-31"}'`.
+Startup checks this scope against the database capability. Every picker or
+range read confirms the same scope using bound parameters and a read-only
+transaction guarded by the candidate logging checks.
+
+Choose **Saved statement close**, enter an end date through December 31, 2035,
+and choose **Apply date range**. The signed range is read-only and compares the
+projected low with a fictional $1,000 reserve. Matched postings after the
+close and outstanding checks can each contribute one effect. A matched posting
+already included in the approved opening contributes no further effect.
+Unresolved or overdue checks require review before a balance is shown.
+**Return to the 2034 register** restores the fixed editing view.
+
+Run `bash tests/candidate-forecast-browser.sh` after `npm ci` and
+`npx playwright install chromium` to exercise this profile. The rehearsal
+uses actual Chromium HTTPS with a disposable, pinned test certificate and a
+restricted PostgreSQL login. The later matching statement is seeded directly
+in the disposable database to exercise forecast behavior.
 
 ## Optional cancellation rehearsal
 
