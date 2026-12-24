@@ -14,9 +14,12 @@ const image = 'postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b
 const database = 'easywind_synthetic'
 const reader = 'easywind_candidate_read'
 const editor = 'easywind_candidate_edit'
+const forecaster = 'easywind_candidate_forecast'
+const capability = 'public.candidate_forecast_snapshot(text,date,date,date,date)'
 const random = () => randomBytes(20).toString('hex')
 const readPassword = random()
 const editPassword = random()
+const forecastPassword = random()
 const adminPassword = random()
 const root = resolve(process.env.HOSTED_TEST_SCRATCH ?? tmpdir())
 const dir = mkdtempSync(join(root, 'per-115-'))
@@ -33,6 +36,9 @@ const now = Math.floor(Date.now() / 1000)
 const header = 'cf-access-jwt-assertion'
 const icon = '/icons/easy-wind-preview-v1.svg'
 const secretMemo = 'Synthetic edit ' + random()
+const privatePosting = 'Raw posting ' + random()
+const privateSource = 'private-source-' + random()
+const otherMemo = 'Other account ' + random()
 let stage = 'initialization', container, app, browser, origin, port, identity
 let appOutput = ''
 
@@ -46,6 +52,12 @@ const admin = sql => docker(['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON
   '-U', 'fixture_admin', '-d', database], sql)
 const pass = detail => process.stdout.write('PASS ' + detail + '\n')
 const source = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+const activityClosed = () => assert.equal(admin(`SELECT count(*) FROM pg_stat_activity
+  WHERE usename IN ('${reader}', '${editor}', '${forecaster}');`), '0')
+const dataSnapshot = () => admin([
+  'accounts', 'checkpoints', 'transfers', 'workbook_entries', 'scheduled_entries', 'scheduled_create_receipts',
+  'statement_close_provenance', 'check_intent', 'check_observation', 'csv_period_batches',
+].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'))
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 function assertion(sub) {
   const message = encode({alg: 'RS256', kid: 'fixture'}) + '.' + encode({
@@ -79,6 +91,7 @@ async function checkBoot(stageFile, ageKey, expectSuccess = true) {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   app = child
+  child.stdout.on('data', chunk => { appOutput += chunk })
   child.stderr.on('data', chunk => { appOutput += chunk })
   const outcome = await Promise.race([
     once(child.stdout, 'data').then(([data]) => data.toString().trim()),
@@ -116,7 +129,7 @@ try {
   const packagedSops = join(fn, 'release-config/bin/sops')
   assert.ok(statSync(packagedSops).mode & 0o111)
   assert.equal(command(packagedSops, ['--version']).split('\n')[0], 'sops 3.12.2')
-  for (const path of ['register-state', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1)]) {
+  for (const path of ['register-state', 'saved-statement-closes', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1)]) {
     assert.equal(realpathSync(join(output, 'functions', path + '.func')), fn)
   }
   const configDir = join(fn, 'config')
@@ -146,7 +159,7 @@ try {
     await delay(250)
   }
   for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf',
-    'local all fixture_admin trust\nhostssl ' + database + ' ' + reader + ',' + editor +
+    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster].join(',') +
     ' all scram-sha-256\nhost all all all reject\n']]) {
     docker(['exec', '-i', '-u', 'postgres', container, 'sh', '-c',
       'umask 077; cat > "$PGDATA/' + name + '"'], contents)
@@ -157,18 +170,20 @@ try {
     await delay(100)
   }
   for (const file of ['db/001.sql', 'db/002-scheduled-entries.sql', 'db/003-scheduled-create-receipts.sql',
-    'db/004-statement-close.sql', 'db/005-check-cutoff.sql', 'local-register/fixtures.sql']) admin(source(file))
+    'db/004-statement-close.sql', 'db/005-check-cutoff.sql', 'db/006-csv-period.sql',
+    'db/007-scheduled-cancellation.sql', 'local-register/fixtures.sql']) admin(source(file))
   admin(`
     SELECT create_scheduled_entry('fictional-checking','exact','2034-01-18',9007199254740994,
       'Exact fictional entry',9007199254740993);
     SELECT create_scheduled_entry('fictional-checking','edit-me','2034-02-08',2,'Fictional edit',-101);
     CREATE ROLE ${reader} LOGIN NOINHERIT PASSWORD '${readPassword}';
     CREATE ROLE ${editor} LOGIN NOINHERIT PASSWORD '${editPassword}';
+    CREATE ROLE ${forecaster} LOGIN NOINHERIT PASSWORD '${forecastPassword}';
   `)
   admin(source('tests/restricted-pg18-role.sql').replace(/\bpostgres\b/g, editor))
   admin(`
-    GRANT CONNECT ON DATABASE ${database} TO ${reader};
-    GRANT USAGE ON SCHEMA public TO ${reader};
+    GRANT CONNECT ON DATABASE ${database} TO ${reader},${forecaster};
+    GRANT USAGE ON SCHEMA public TO ${reader},${forecaster};
     GRANT EXECUTE ON FUNCTION read_scheduled_entries(text),read_statement_closes(text),read_check_cutoff(text,date,date) TO ${reader};
     GRANT SELECT ON scheduled_entries,checkpoints,statement_close_provenance TO ${reader};
     ALTER POLICY fixture_schedule ON scheduled_entries TO ${reader},${editor};
@@ -176,7 +191,7 @@ try {
     ALTER POLICY fixture_close ON statement_close_provenance TO ${reader};
     REVOKE EXECUTE ON FUNCTION read_scheduled_entries(text),read_statement_closes(text),read_check_cutoff(text,date,date) FROM ${editor};
     REVOKE SELECT ON checkpoints,statement_close_provenance FROM ${editor};
-    ${[reader, editor].flatMap(role => loginSettings.map(setting =>
+    ${[reader, editor, forecaster].flatMap(role => loginSettings.map(setting =>
       'ALTER ROLE ' + role + ' IN DATABASE ' + database + ' SET ' + setting + ';')).join('\n')}
   `)
   assert.equal(admin(`SELECT
@@ -184,7 +199,7 @@ try {
     AND NOT has_any_column_privilege('${reader}', 'scheduled_entries', 'UPDATE')
     AND NOT has_table_privilege('${editor}', 'workbook_entries', 'SELECT,INSERT,UPDATE,DELETE')
     AND NOT has_function_privilege('${editor}', 'create_scheduled_entry(text,text,date,bigint,text,bigint)', 'EXECUTE');`), 't')
-  pass('PostgreSQL 18 requires TLS and restricts the separate read and edit roles')
+  pass('PostgreSQL ' + admin('SHOW server_version;') + ' requires TLS and restricts the separate read and edit roles')
 
   stage = 'packaged SOPS cold boot'
   const probe = createServer().listen(0, '127.0.0.1')
@@ -205,7 +220,7 @@ try {
   function installFixture() {
     const encrypted = command(packagedSops, ['encrypt', '--age', recipient, '--input-type', 'json',
       '--output-type', 'json', '--filename-override', 'release.sops.json'], JSON.stringify(config), dir)
-    assert.ok([readPassword, editPassword, identity].every(value => !encrypted.includes(value)))
+    assert.ok([readPassword, editPassword, forecastPassword, identity].every(value => !encrypted.includes(value)))
     writeFileSync(join(configDir, stageFile), encrypted)
   }
   installFixture()
@@ -216,7 +231,7 @@ try {
   config.features.forecastRead = false
   installFixture()
   await checkBoot(stageFile, identity)
-  pass('Missing age identity and enabled future feature stop startup, valid encrypted fixture boots')
+  pass('Missing age identity and enabled forecast without its scoped connection stop startup, valid encrypted fixture boots')
 
   stage = 'native header admission and defaults'
   const snapshot = await call('/register-state?statement=2034-01-15')
@@ -281,6 +296,7 @@ try {
   assert.match(svg.body, /<svg\b/)
   stage = 'Chromium edits and recomputes the packaged register'
   await page.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending -$1.09 ·'))
+  assert.equal(await page.locator('#forecast-range, #saved-close-picker').count(), 0)
   await page.getByRole('button', {name: 'Edit Fictional edit'}).click()
   await page.locator('#entry input[name=description]').fill(secretMemo)
   await page.locator('#entry input[name=amount]').fill('-1.02')
@@ -308,8 +324,7 @@ try {
   await restartedPage.getByRole('button', {name: 'Edit ' + secretMemo}).waitFor()
   await restartedPage.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending -$1.10 ·'))
   pass('Before replay, a fresh process serves the saved -102 cents with unchanged row count and Chromium projects -110 cents')
-  await browser.close()
-  browser = undefined
+  await restartedPage.close()
 
   stage = 'repeat edit and verify request teardown'
   assert.equal((await call('/scheduled', write)).status, 200)
@@ -317,8 +332,178 @@ try {
   assert.equal(replayed.status, 200)
   assert.deepEqual(JSON.parse(replayed.body), persistedRows)
   assert.equal(admin("SELECT delta FROM scheduled_entries WHERE id = 'other-only';"), '-999999')
-  assert.equal(admin(`SELECT count(*) FROM pg_stat_activity WHERE usename IN ('${reader}','${editor}');`), '0')
-  const forbiddenBytes = [readPassword, editPassword, adminPassword, identity, owner, secretMemo]
+  activityClosed()
+  pass('Identical PUT leaves exactly one edited row and all rows unchanged, connections close')
+
+  stage = 'synthetic approved close and dedicated capability grants'
+  admin(source('db/optional/candidate-forecast-read.sql'))
+  admin(`
+    INSERT INTO checkpoints (account, through_day, balance) VALUES
+      ('fictional-checking','2034-11-30',120000), ('fictional-other','2034-11-30',33333);
+    SELECT approve_statement_close('fictional-checking','2034-12-01','2034-12-31','fixture','dec',120000);
+    SELECT approve_statement_close('fictional-other','2034-12-01','2034-12-31','fixture','other-dec',33333);
+    SELECT create_scheduled_entry('fictional-checking','mailed-check','2034-12-29',1,'Mailed check',-25000);
+    SELECT create_scheduled_entry('fictional-other','unrelated-credit','2035-01-05',1,'${otherMemo}',999999);
+    SELECT record_check_intent('fictional-checking','mailed-check','2035-01-05');
+    GRANT EXECUTE ON FUNCTION ${capability} TO ${forecaster};
+  `)
+  assert.equal(admin(`SELECT has_function_privilege('${forecaster}', '${capability}', 'EXECUTE')
+    AND NOT has_function_privilege('${reader}', '${capability}', 'EXECUTE')
+    AND NOT has_function_privilege('${editor}', '${capability}', 'EXECUTE')
+    AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+      AND has_any_column_privilege('${forecaster}', oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
+    AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+      AND has_table_privilege('${forecaster}', oid, 'DELETE,TRUNCATE,TRIGGER'))
+    AND NOT has_function_privilege('${forecaster}', 'edit_scheduled_entry(text,text,date,bigint,text,bigint)', 'EXECUTE');`), 't')
+  const fixed = await call('/register-state')
+  assert.equal(fixed.status, 200)
+  const fixedPage = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
+  assert.equal((await fixedPage.goto(origin + '/')).status(), 200)
+  await fixedPage.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending '))
+  const fixedSummary = await fixedPage.locator('#forecast').textContent()
+  await fixedPage.close()
+  const beforeRange = dataSnapshot()
+  await stop()
+
+  stage = 'packaged typed forecast configuration'
+  const forecast = {connectionUrl: db(forecaster, forecastPassword),
+    account: 'fictional-checking', firstClose: '2033-12-31', lastDay: '2035-12-31'}
+  for (const bad of [
+    forecast, // A connection alone cannot activate the feature.
+    {...forecast, account: 'fictional-other'},
+    {...forecast, connectionUrl: db(reader, readPassword)},
+    {...forecast, connectionUrl: db(editor, editPassword)},
+    {...forecast, connectionUrl: forecast.connectionUrl.replace('127.0.0.1', 'database.fixture.invalid')},
+  ]) {
+    config.features.forecastRead = bad !== forecast
+    config.fixtureHosting.forecast = bad
+    installFixture()
+    await checkBoot(stageFile, identity, false)
+  }
+  config.features.forecastRead = true
+  config.fixtureHosting.forecast = {...forecast, lastDay: '2035-12-30'}
+  installFixture()
+  await checkBoot(stageFile, identity)
+  const approvedCloses = '/saved-statement-closes'
+  const ranged = (end, close = '2034-12-31') => '/register-state?statement=' + close + '&end=' + end
+  const unavailable = {error: 'Database operation could not be confirmed.'}
+  const refused = {error: 'Invalid or unavailable forecast range.'}
+  async function expectError(path, status, body, options) {
+    const result = await call(path, options)
+    assert.equal(result.status, status)
+    assert.equal(result.headers['cache-control'], 'no-store')
+    if (body) assert.deepEqual(JSON.parse(result.body), body)
+  }
+  await expectError(approvedCloses, 503, unavailable)
+  await expectError(ranged('2035-01-05'), 400, refused)
+  activityClosed()
+  await stop()
+  config.fixtureHosting.forecast = forecast
+  installFixture()
+  await checkBoot(stageFile, identity)
+  pass('Invalid or reused login and foreign account rejected at boot. Mismatched date scope refused by PostgreSQL')
+
+  stage = 'signed Chromium forecast through packaged HTTPS entry'
+  const rangePage = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
+  const summary = rangePage.locator('#forecast')
+  const picker = rangePage.getByRole('combobox', {name: 'Saved statement close'})
+  async function applyRange(close, end, expected) {
+    await picker.selectOption(close)
+    await rangePage.getByLabel('Forecast end date').fill(end)
+    await rangePage.getByRole('button', {name: 'Apply date range'}).click()
+    await rangePage.waitForFunction(text => document.querySelector('#forecast').textContent === text, expected)
+  }
+  assert.equal((await rangePage.goto(origin + '/')).status(), 200)
+  assert.equal(await rangePage.evaluate(() => location.protocol), 'https:')
+  await rangePage.waitForFunction(text => document.querySelector('#forecast').textContent === text, fixedSummary)
+  assert.equal((await call('/register-state')).body, fixed.body)
+  assert.equal((await call(approvedCloses)).body,
+    JSON.stringify([{date: '2034-12-31', balance: '120000'}, {date: '2034-01-15', balance: '-9007199254741001'}]))
+  const low = 'Ending $950.00 · Low $950.00 · Below reserve'
+  await applyRange('2034-12-31', '2035-01-05', low)
+  assert.match(await rangePage.locator('#opening-status').textContent(), /Opening \$1,200\.00.*Forecast starts 2035-01-01/)
+  assert.match(await rangePage.locator('#default-horizon').textContent(), /Reserve \$1,000\.00/)
+  assert.match(await rangePage.locator('#check-list').textContent(), /mailed-check.*Outstanding.*2035-01-05/)
+  assert.equal(await rangePage.getByRole('button', {name: /^Edit /}).count(), 0)
+  assert.equal(await rangePage.locator('#entry').isVisible(), false)
+  const rangeState = (date, state, amount, close = '2034-12-31', balance = '120000') => ({
+    entries: [], checks: [{id: 'mailed-check', state, date, delta: amount}],
+    needsReview: false, closes: [{date: close, balance}],
+  })
+  const outstanding = await call(ranged('2035-01-05'))
+  assert.equal(outstanding.status, 200)
+  assert.deepEqual(JSON.parse(outstanding.body), rangeState('2035-01-05', 'outstanding', '-25000'))
+  pass('2034 fixture response and browser total unchanged across opt-in. Chromium shows approved 120000 less outstanding 25000 = low 95000, below reserve 100000')
+
+  stage = 'invalid range, Host, identity, disabled import and runtime role drift'
+  for (const query of [
+    'end=2035-01-05', 'statement=2034-12-31', 'statement=&end=2035-01-05',
+    'statement=2034-12-31&end=2034-12-31', 'statement=2034-12-31&end=2034-12-30',
+    'statement=2034-12-31&end=2035-02-30', 'statement=2034-12-31&end=2035-01-05&end=2035-01-06',
+    'statement=2034-12-31&statement=2034-12-31&end=2035-01-05',
+    'statement=2034-12-31&end=2035-01-05&account=fictional-other',
+    'statement=2034-12-30&end=2035-01-05', 'statement=2033-12-30&end=2034-01-02',
+    'statement=2034-12-31&end=2036-01-01', 'statement=2033-12-31&end=2035-01-05',
+  ]) await expectError('/register-state?' + query, 400, refused)
+  for (const path of [approvedCloses, ranged('2035-01-05')]) {
+    await expectError(path, 403, null, {authenticated: false})
+    await expectError(path, 403, null, {headers: {[header]: assertion('synthetic:other')}})
+    await expectError(path, 403, null, {headers: {Host: 'wrong.fixture.invalid', 'X-Forwarded-Host': new URL(origin).host}})
+  }
+  await expectError('/statement-import', 404, {error: 'Not found.'})
+  for (const path of ['/statement-import/preview', '/statement-import/confirm']) {
+    await expectError(path, 404, {error: 'Not found.'}, {...write, method: 'POST'})
+  }
+  for (const [disable, restore] of [
+    [`REVOKE EXECUTE ON FUNCTION ${capability} FROM ${forecaster};`,
+      `GRANT EXECUTE ON FUNCTION ${capability} TO ${forecaster};`],
+    [`ALTER ROLE ${forecaster} IN DATABASE ${database} SET log_duration = on;`,
+      `ALTER ROLE ${forecaster} IN DATABASE ${database} SET log_duration = off;`],
+  ]) {
+    admin(disable)
+    await expectError(approvedCloses, 503, unavailable)
+    await expectError(ranged('2035-01-05'), 503, unavailable)
+    assert.equal((await call('/register-state')).body, fixed.body)
+    activityClosed()
+    admin(restore)
+  }
+  assert.equal(dataSnapshot(), beforeRange)
+  pass('Invalid, unapproved, duplicate, oversized and cross-account requests refused. Wrong identity/Host and missing grant or unsafe role settings refused. Import disabled, no writes or leaked sessions')
+
+  stage = 'matched posting and January close through Chromium'
+  admin(`
+    INSERT INTO workbook_entries (workbook, sheet, source_row, account, effective, description, delta)
+      VALUES ('${privateSource}','posted',3,'fictional-checking','2035-01-08','${privatePosting}',-25000);
+    SELECT record_check_observation('fictional-checking','${privateSource}','posted',3);
+    SELECT confirm_check_match('fictional-checking','${privateSource}','posted',3,'mailed-check');
+    SELECT approve_statement_close('fictional-checking','2035-01-01','2035-01-31','fixture','jan',95000);
+  `)
+  const afterMatch = dataSnapshot()
+  await rangePage.reload()
+  await rangePage.waitForFunction(() => document.querySelector('#forecast').textContent === 'Ending $1,200.00 · Low $1,200.00 · On target')
+  await applyRange('2034-12-31', '2035-01-09', low)
+  assert.deepEqual(await rangePage.locator('#entries tr').allTextContents(), [
+    '2035-01-08—mailed-check (Matched and posted)-$250.00$950.00Read only',
+  ])
+  const matched = await call(ranged('2035-01-09'))
+  assert.equal(matched.status, 200)
+  assert.deepEqual(JSON.parse(matched.body), rangeState('2035-01-08', 'posted', '-25000'))
+  await applyRange('2035-01-31', '2035-02-05', low)
+  assert.equal(await rangePage.locator('#entries tr').count(), 0)
+  const included = await call(ranged('2035-02-05', '2035-01-31'))
+  assert.equal(included.status, 200)
+  assert.deepEqual(JSON.parse(included.body), rangeState(null, 'posted-in-close', null, '2035-01-31', '95000'))
+  await rangePage.reload()
+  await rangePage.waitForFunction(text => document.querySelector('#forecast').textContent === text, low)
+  assert.equal(await summary.textContent(), low)
+  assert.equal(dataSnapshot(), afterMatch)
+  activityClosed()
+  pass('Jan 8 match replaces the Jan 5 estimate exactly once. Jan 31 approved 95000 stays 95000 in February after reload. Table rows and xmin unchanged, all sessions closed')
+
+  stage = 'raw response, artifact and log canaries'
+  const privateBytes = [privatePosting, privateSource, otherMemo, 'unrelated-credit']
+  assert.ok(privateBytes.every(value => ![outstanding, matched, included].some(response => response.body.includes(value))))
+  const forbiddenBytes = [readPassword, editPassword, forecastPassword, adminPassword, identity, owner, secretMemo, ...privateBytes]
   const dbLogs = spawnSync('docker', ['logs', container], {encoding: 'utf8', timeout: 10_000})
   assert.equal(dbLogs.status, 0)
   const logs = appOutput + dbLogs.stdout + dbLogs.stderr
@@ -329,7 +514,7 @@ try {
       assert.ok(forbiddenBytes.every(value => !bytes.includes(value)))
     }
   }
-  pass('Identical PUT leaves exactly one edited row and all rows unchanged, connections close, canaries absent')
+  pass('Raw posting, source and unrelated-account values absent from ranged responses, canaries absent from Node/PostgreSQL logs and the artifact')
 } catch (error) {
   process.stderr.write('FAIL ' + stage + ' (' + (error.code ?? error.name) + ')\n')
   process.exitCode = 1

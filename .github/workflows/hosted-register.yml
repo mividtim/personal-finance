@@ -6,6 +6,9 @@ on:
       - 'src/server/**'
       - 'src/favicon.ts'
       - 'local-register/signed-register-html.mjs'
+      - 'local-register/candidate-forecast.mjs'
+      - 'local-register/candidate-config.mjs'
+      - 'db/optional/candidate-forecast-read.sql'
       - 'release-config/**'
       - 'config/**'
       - 'tests/hosted-*.mjs'
@@ -38,6 +41,7 @@ jobs:
           {
             git rev-parse HEAD
             test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+            uname -srmo
             node --version
             npx playwright --version
             node tests/hosted-register.mjs "$RUNNER_TEMP/per-115-tools"

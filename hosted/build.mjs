@@ -29,7 +29,8 @@ function copy(file) {
 
 for (const file of [
   'package.json', 'package-lock.json', 'hosted/entry.mjs', 'hosted/assets.mjs', 'local-register/register.html',
-  'local-register/signed-register-html.mjs', 'src/favicon.ts', 'src/server/hosted-register.mjs',
+  'local-register/signed-register-html.mjs', 'local-register/candidate-forecast.mjs',
+  'local-register/candidate-config.mjs', 'src/favicon.ts', 'src/server/hosted-register.mjs',
   'src/server/hosted-admission.mjs', 'src/server/register-postgres.mjs', 'src/auth/access-owner.mjs',
   'release-config/schema.ts', 'release-config/bootstrap.mjs',
   ...[...assets.values()].map(([file]) => file),
@@ -68,7 +69,7 @@ writeFileSync(join(output, 'config.json'), JSON.stringify({
   version: 3,
   routes: [{src: '^/$', dest: '/index'}],
 }, null, 2) + '\n')
-for (const route of ['/register-state', '/scheduled', ...assets.keys()]) {
+for (const route of ['/register-state', '/saved-statement-closes', '/scheduled', ...assets.keys()]) {
   const alias = join(functions, route.slice(1) + '.func')
   mkdirSync(dirname(alias), {recursive: true})
   symlinkSync(relative(dirname(alias), target), alias, 'dir')

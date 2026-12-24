@@ -1,7 +1,8 @@
-// Server-only entry point for the future Node handler.
+// Server-only PostgreSQL adapter.
 import {isIP} from 'node:net'
 import {checkServerIdentity} from 'node:tls'
 import pg from 'pg'
+import {candidateForecastResult, validForecastRange} from '../../local-register/candidate-forecast.mjs'
 
 const account = 'fictional-checking'
 const yearStart = '2034-01-01'
@@ -9,6 +10,8 @@ const yearEnd = '2034-12-31'
 const earliestClose = '2033-12-31'
 const unavailable = () => new Error('Register database unavailable.')
 const invalidRequest = () => new Error('Invalid register database request.')
+export class ForecastRangeRefused extends Error {}
+const readOnly = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
 const transactionSettings = `
   SET LOCAL search_path = pg_catalog, public;
@@ -74,6 +77,9 @@ const lockEntry = `
   FOR UPDATE
 `
 const editEntry = 'SELECT public.edit_scheduled_entry($1, $2, $3::date, $4::bigint, $5, $6::bigint)'
+const forecastSnapshot = `
+  SELECT public.candidate_forecast_snapshot($1::text, $2::date, $3::date, $4::date, $5::date) AS snapshot
+`
 const stagePeriod = `
   SELECT public.candidate_stage_csv_period($1, $2::date, $3::date, $4::numeric, $5::numeric, $6::jsonb) AS status
 `
@@ -184,7 +190,8 @@ export function createRegisterPostgres(env = process.env) {
       committed = (await client.query('COMMIT')).command === 'COMMIT'
       if (!committed) throw unavailable()
       return result
-    } catch {
+    } catch (error) {
+      if (error instanceof ForecastRangeRefused) throw error
       throw unavailable()
     } finally {
       // Destroy failed clients. Disconnect rolls back an open transaction,
@@ -197,11 +204,25 @@ export function createRegisterPostgres(env = process.env) {
   return {
     async readRegister(statement = null) {
       if (statement !== null && !validDay(statement, earliestClose)) throw invalidRequest()
-      return transaction('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', async client => {
+      return transaction(readOnly, async client => {
         const entries = await client.query(readEntries, [account, yearStart, yearEnd])
         const closes = await client.query(readCloses, [account, earliestClose, yearEnd])
         const checks = statement === null ? [] : (await client.query(readChecks, [account, statement, yearEnd])).rows
         return {entries: entries.rows, closes: closes.rows, checks}
+      })
+    },
+    async readCandidateForecast(scope, statement = null, end = null) {
+      const ranged = statement !== null || end !== null
+      if (scope.account !== account) throw invalidRequest()
+      if (ranged && !validForecastRange(statement, end, scope)) throw new ForecastRangeRefused()
+      return transaction(readOnly, async client => {
+        const parameters = [scope.account, scope.firstClose, scope.lastDay, statement, end]
+        const result = await client.query(forecastSnapshot, parameters).catch(error => {
+          if (ranged && error.code === '22023') throw new ForecastRangeRefused()
+          throw error
+        })
+        if (result.rowCount !== 1) throw unavailable()
+        return candidateForecastResult(result.rows[0].snapshot, scope, statement, end)
       })
     },
     async editScheduledEntry(data) {
