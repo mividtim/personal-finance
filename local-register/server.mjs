@@ -11,6 +11,7 @@ import { createStatementImport, importCapability } from './candidate-statement-i
 import { worksheetPreview } from './worksheet-preview.mjs'
 import { cardPayoffSummary } from './card-payoff-summary.mjs'
 import { rehearsal } from './statement-rehearsal.mjs'
+import { signedRegisterOptions, withoutRehearsal, withoutWorksheet } from './signed-register-html.mjs'
 
 const exec = promisify(execFile)
 const dbPort = process.env.SCHEDULE_DB_PORT || '5432'
@@ -385,14 +386,15 @@ const server = createServer(async (req, res) => {
         content = content.replace('<tbody id="entries"', '<tbody id="entries" data-check-intent-rehearsal')
       }
       if ((candidate || owner) && assetPath === '/') {
-        content = content.replace(/<section id="statement-rehearsal"[^>]*>[\s\S]*?<\/section>/, '')
-          .replace('<script src="/statement-rehearsal.js"></script>', '')
+        content = withoutRehearsal(content)
       }
       if (candidate && assetPath === '/') {
         if (statementImport) content = content.replace('<h2>Scheduled entries and tracked check effects</h2>',
           '<p><a href="/statement-import">Import a fictional statement</a></p><h2>Scheduled entries and tracked check effects</h2>')
-        content = content.replace('Local PostgreSQL test only.', candidate.create ?
-            'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.')
+        content = signedRegisterOptions(content, {
+          create: candidate.create, forecast: candidateForecast, label: candidate.create ?
+            'Synthetic signed-owner scheduled-entry rehearsal.' : 'Synthetic signed-owner edit-only rehearsal.'
+        })
         if (candidateForecast) {
           content = content.replace('<form id="opening-form">', '<form id="opening-form" hidden>')
             .replace('<form id="forecast-range">', '<form id="forecast-range" data-signed-range>')
@@ -402,14 +404,10 @@ const server = createServer(async (req, res) => {
               `<input name="end" type="date" min="${candidateForecast.firstClose}" max="${candidateForecast.lastDay}" disabled>`)
             .replace('  <button disabled>Apply date range</button>',
               '  <button disabled>Apply date range</button> <a href="/">Return to the 2034 register</a>')
-        } else {
-          content = content.replace(/<form id="forecast-range">[\s\S]*?<\/form>/, '')
         }
-        if (!candidate.create) content = content.replace('<form id="entry">', '<form id="entry" data-edit-only hidden>')
       }
       if ((candidate || owner) && assetPath === '/') {
-        content = content.replace(/<section id="worksheet-preview"[^>]*>[\s\S]*?<\/section>/, '')
-        if (!candidateForecast) content = content.replace(/<p id="saved-close-picker">[\s\S]*?<\/p>/, '')
+        content = withoutWorksheet(content, candidateForecast)
       }
       return send(200, content, mime + '; charset=utf-8')
     }

@@ -13,3 +13,5 @@ private/
 data/
 artifacts/
 .DS_Store
+
+.vercel/

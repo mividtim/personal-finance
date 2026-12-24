@@ -1,7 +1,7 @@
 type FaviconConfig = Readonly<{ faviconUrl: string }>;
 
-const defaultLink = '<link rel="icon" type="image/svg+xml" href="icons/easy-wind-local-v1.svg">';
-const bundledUrls = new Set([
+export const defaultFaviconLink = '<link rel="icon" type="image/svg+xml" href="icons/easy-wind-local-v1.svg">';
+export const bundledFaviconUrls = Object.freeze([
   '/icons/easy-wind-local-v1.svg',
   '/icons/easy-wind-preview-v1.svg',
   '/icons/easy-wind-production-v1.svg',
@@ -9,10 +9,10 @@ const bundledUrls = new Set([
 
 /** Render the app template with the resolved assets config. */
 export function renderFavicon(html: string, assets?: FaviconConfig): string {
-  if (!html.includes(defaultLink)) throw new Error('Missing app favicon link');
+  if (!html.includes(defaultFaviconLink)) throw new Error('Missing app favicon link');
 
   const faviconUrl = assets?.faviconUrl;
-  if (faviconUrl === undefined || !bundledUrls.has(faviconUrl)) return html;
+  if (faviconUrl === undefined || !bundledFaviconUrls.includes(faviconUrl)) return html;
 
-  return html.replace(defaultLink, `<link rel="icon" type="image/svg+xml" href="${faviconUrl}">`);
+  return html.replace(defaultFaviconLink, `<link rel="icon" type="image/svg+xml" href="${faviconUrl}">`);
 }
