@@ -148,6 +148,22 @@ HOSTED_TEST_CHROMIUM=/usr/bin/chromium node tests/hosted-scope-browser.mjs \
   "$SCRATCH/output/functions/index.func"
 ```
 
-PER-126 supplies the trusted projection and request precondition on the
-backend. PER-127 verifies the composed scope through PostgreSQL. The
-existing packaged statement import and forecast regression remains in CI.
+The packaged native HTTPS rehearsal also runs Chromium against the version
+3 listener and PostgreSQL 18 over TLS. For two generated accounts in 2041
+and 2046, the browser starts with no approved opening, edits a scheduled
+entry, previews a statement, and sees confirmation refused before the
+fixture has a matching prior-day checkpoint. Once the fixture supplies the
+checkpoint, PostgreSQL accepts the exact confirmation once and replays it
+once. After a restart the saved close and edit are visible in the forecast.
+
+The test drops one acknowledgement after both confirmations reach the
+native handler. With the same scope, Chromium replays the original bytes.
+With a changed scope, the obsolete page receives a 409, disables writes,
+and prompts the operator to check what was saved. The checkpoint is
+seeded directly in the disposable fixture. The first-opening ceremony is
+tracked in PER-128.
+
+The Packaged synthetic hosted register workflow uploads the exact-head
+transcripts for the native PostgreSQL run and the packaged Chromium
+contract check. The version 2 statement import and forecast regression
+runs in the same workflow.

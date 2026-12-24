@@ -72,6 +72,7 @@ if (uiScope) {
   document.querySelector('h1').textContent = uiScope.displayLabel
   document.querySelector('#default-horizon').textContent = 'USD · Reserve ' + formatExactUsdCents(defaultReserve)
   if (uiScope.edit) {
+    form.elements.amount.pattern = '-?[0-9]{1,17}(\\.[0-9]{1,2})?'
     form.elements.date.min = uiScope.edit.firstDay
     form.elements.date.max = uiScope.edit.lastDay
   }
