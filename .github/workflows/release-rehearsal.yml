@@ -1,0 +1,51 @@
+name: Synthetic release rehearsal
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-rehearsal.yml
+      - release/**
+      - tests/release-rehearsal.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Verify exact head and base and run synthetic entrypoint
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          git merge-base --is-ancestor "$PR_BASE" "$PR_HEAD"
+          test -z "$(git status --porcelain)"
+          printf '::notice title=Rehearsal revision::head=%s base=%s\n' "$PR_HEAD" "$PR_BASE"
+          node --version
+          trace=$(mktemp)
+          node release/rehearse.mjs "$PR_HEAD" | tee "$trace"
+          receipts=$(jq -cs 'map(select(
+            .event == "preview-acceptance-evidence" or .event == "promote-production" or
+            .event == "passed" or (.event == "target-authorization" and .target == "production")
+          ))' "$trace")
+          printf '::notice title=Synthetic CLI receipts::%s\n' "$receipts"
+          for fault in preview-acceptance-{missing,stale,mismatch,failed,cross-target,replayed} production-{cross-authority,revoked-before-promote}; do
+            status=0
+            node release/rehearse.mjs "$PR_HEAD" "$fault" > "$trace" || status=$?
+            test "$status" -eq 1
+            receipt=$(grep '"event":"blocked"' "$trace")
+            printf '::notice title=Synthetic CLI exit 1::%s\n' "$receipt"
+          done
+          node --test tests/release-rehearsal.test.mjs
