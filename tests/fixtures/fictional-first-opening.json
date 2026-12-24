@@ -1,0 +1,18 @@
+{
+  "document": "Fictional Alder Bank checking statement and previous-day balance advice",
+  "account": "Alder Checking",
+  "currency": "USD",
+  "reference": "alder-first-statement",
+  "priorBalanceAdvice": {"asOf": "2046-02-28", "balance": "1204.07"},
+  "completedStatement": {
+    "firstDay": "2046-03-01",
+    "lastDay": "2046-03-03",
+    "closingBalance": "1275.56",
+    "transactions": [
+      {"day": "2046-03-01", "memo": "Refund at Alder Market", "credit": "98.45"},
+      {"day": "2046-03-02", "memo": "Transit ticket", "debit": "25.99"},
+      {"day": "2046-03-03", "memo": "Locker rental", "debit": "0.97"}
+    ]
+  },
+  "separateSchedule": {"day": "2046-03-04", "memo": "Future locker fee", "debit": "0.11"}
+}
