@@ -31,8 +31,18 @@ psql(`
   INSERT INTO scheduled_entries(account,id,effective,position,description,delta) VALUES
     ('fictional-checking','demo-bank-fee','2034-04-01',1,'Fictional bank fee',-11);
 ` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user))
-psql(readFileSync('db/optional/candidate-forecast-read.sql','utf8'))
-psql(readFileSync('db/optional/candidate-statement-import.sql','utf8'))
+for (const file of ['tests/scoped-register-rls.sql', 'db/optional/candidate-scope.sql',
+  'db/optional/candidate-forecast-read.sql', 'db/optional/candidate-statement-import.sql']) psql(readFileSync(file,'utf8'))
+// The loopback rehearsal supports a single login. Activate only one DBA
+// capability at a time on that login. The packaged handler uses separate logins.
+psql(`INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+  VALUES ('${user}', 'forecast', '${account}', '${scope.firstClose}', '${scope.lastDay}');`)
+const activateForecast = () => psql(`UPDATE easywind_scope.capability SET
+  capability = 'forecast', first_day = '${scope.firstClose}', last_day = '${scope.lastDay}'
+  WHERE login_role = '${user}'::regrole;`)
+const activateImport = () => psql(`UPDATE easywind_scope.capability SET
+  capability = 'import', first_day = '2034-01-01', last_day = '2034-12-31'
+  WHERE login_role = '${user}'::regrole;`)
 psql(`GRANT EXECUTE ON FUNCTION ${capability} TO ${user};`)
 const logProfile = {
   log_statement:'none', log_duration:'off', log_min_duration_statement:'-1',
@@ -175,6 +185,7 @@ try {
   assert.equal(snapshot(),initial)
 
   target = await start(origin,'1')
+  activateImport()
   await page.reload()
   await page.getByRole('link',{name:'Import a fictional statement'}).click()
   await page.waitForURL(origin+endpoint)
@@ -277,7 +288,9 @@ try {
   const overlap = {...first,batch:'duplicate-period'}
   assert.equal((await call('confirm',{...overlap,preview:(await call('preview',overlap)).body.preview})).status,409)
   assert.equal(snapshot(),afterFirst)
+  activateForecast()
   assert.deepEqual((await http('/saved-statement-closes')).body,[{date:'2034-03-01',balance:'255000'}])
+  activateImport()
   console.log('First period: opening 237500 plus 32500 minus 10550 minus 4450 = 255000 cents. Observed 3 postings, 2 checkpoints including the seed, 1 provenance row and 1 receipt. Retry and conflicts leave all rows unchanged.')
 
   await fill(second)
@@ -298,8 +311,11 @@ try {
   const previousApp = [...apps].at(-1)
   previousApp.kill()
   await once(previousApp,'close')
+  activateForecast()
   target = await start(origin,'1')
+  activateImport()
   assert.deepEqual((await call('confirm',secondConfirm)).body,{result:'replayed',end:'2034-03-31'})
+  activateForecast()
   assert.equal((await page.goto(origin+savedLink)).status(),200)
   await page.getByText('Ending $2,799.90 · Low $2,799.90',{exact:false}).waitFor()
   assert.match(await page.locator('#opening-status').textContent(), /Opening \$2,800\.01.*Forecast starts 2034-04-01/)
@@ -315,6 +331,7 @@ try {
     "SELECT stage_csv_period('fictional-checking',NULL,NULL,NULL,NULL,NULL,NULL);",
     'SELECT approve_statement_close(NULL,NULL,NULL,NULL,NULL,NULL);'
   ]) assert.throws(() => psql(command,user))
+  activateImport()
   psql(`REVOKE EXECUTE ON FUNCTION ${importFunction} FROM ${user};`)
   assert.equal((await call('confirm',secondConfirm)).status,503)
   assert.equal(snapshot(),afterSecond)

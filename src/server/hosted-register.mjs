@@ -2,9 +2,10 @@ import {createPublicKey} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {assets, statementImportAssets, statementImportRoutes} from '../../hosted/assets.mjs'
 import {forecastRange} from '../../local-register/candidate-forecast.mjs'
-import {createStatementImport} from '../../local-register/candidate-statement-import.mjs'
+import {createStatementImport, fixtureStatementScope} from '../../local-register/candidate-statement-import.mjs'
 import {signedRegisterOptions, withoutRehearsal, withoutWorksheet} from '../../local-register/signed-register-html.mjs'
 import {bundledFaviconUrls, defaultFaviconLink, renderFavicon} from '../favicon.ts'
+import {createHostedAccessKeySource} from '../auth/hosted-access-keys.mjs'
 import {withHostedAdmission} from './hosted-admission.mjs'
 import {createRegisterPostgres, ForecastRangeRefused, StatementPeriodRefused} from './register-postgres.mjs'
 
@@ -46,8 +47,8 @@ function databaseSettings(raw, ca) {
   }
 }
 
-async function withDatabase(settings, operation) {
-  const db = createRegisterPostgres(settings)
+async function withDatabase(settings, operation, scope) {
+  const db = createRegisterPostgres(settings, scope)
   try {
     return await operation(db)
   } finally {
@@ -57,11 +58,48 @@ async function withDatabase(settings, operation) {
 
 const packaged = file => readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
 
+function statementImporter(scope, runDatabase) {
+  return createStatementImport(scope, async data => {
+    try {
+      return await runDatabase(db => db.stageStatementPeriod(data))
+    } catch (error) {
+      if (error instanceof StatementPeriodRefused) return error.result
+      throw error
+    }
+  })
+}
+
+function configuredRegister(config) {
+  const {account, publicProfile: projection, read, edit, forecast, databaseCa, host, origin, issuer,
+    audience, issuerCa} = config.hostedProfile
+  const {currency, register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds} = projection
+  const scope = (login, capability, bounds) => Object.freeze({login, capability, databaseCa, account, currency, ...bounds})
+  const readScope = scope(read, 'register-read', register)
+  const editScope = scope(edit, 'schedule', editBounds)
+  const forecastScope = scope(forecast, 'forecast', {
+    firstDay: forecastBounds.firstClose, lastDay: forecastBounds.lastDay, maxDays: forecastBounds.maxDays,
+  })
+  const importScope = importBounds && scope(config.hostedProfile.statementImport, 'import', importBounds)
+  return {
+    projection,
+    host,
+    origin,
+    loadTrust: createHostedAccessKeySource({issuer, audience, ownerSubject: config.auth.ownerSubject}, {ca: issuerCa}),
+    forecast: Object.freeze({account, ...forecastBounds}),
+    statementImport: importScope && statementImporter(importScope, operation => withDatabase(undefined, operation, importScope)),
+    readDatabase: operation => withDatabase(undefined, operation, readScope),
+    editDatabase: operation => withDatabase(undefined, operation, editScope),
+    forecastDatabase: operation => withDatabase(undefined, operation, forecastScope),
+  }
+}
+
 export function createHostedRegister(config) {
+  if (!bundledFaviconUrls.includes(config.assets.faviconUrl)) throw new Error('Invalid hosted assets.')
+  if (config.hostedProfile) return registerHandler(configuredRegister(config))
+
   const hosting = config.fixtureHosting
   if (!hosting || config.features.forecastRead !== !!hosting.forecast ||
-      (hosting.statementImport && !hosting.forecast) ||
-      !bundledFaviconUrls.includes(config.assets.faviconUrl)) {
+      (hosting.statementImport && !hosting.forecast)) {
     throw new Error('Hosted fixture configuration required.')
   }
 
@@ -79,80 +117,96 @@ export function createHostedRegister(config) {
   const forecast = hosting.forecast
   const forecastSettings = forecast && databaseSettings(forecast.connectionUrl, hosting.databaseCa)
   const importSettings = hosting.statementImport && databaseSettings(hosting.statementImport.connectionUrl, hosting.databaseCa)
-  const statementImport = importSettings && createStatementImport(async data => {
-    try {
-      return await withDatabase(importSettings, db => db.stageStatementPeriod(data))
-    } catch (error) {
-      if (error instanceof StatementPeriodRefused) return error.result
-      throw error
-    }
-  })
+  const statementImport = importSettings && statementImporter(fixtureStatementScope,
+    operation => withDatabase(importSettings, operation))
   const registerHtml = signedRegisterOptions(withoutWorksheet(withoutRehearsal(packaged('local-register/register.html')), forecast), {
-    forecast,
+    forecast: forecast && {firstClose: forecast.firstClose, lastDay: forecast.lastDay},
     statementImport,
     label: 'Synthetic signed-owner edit-only rehearsal.',
   })
   const html = renderFavicon(registerHtml.replace('<title>', defaultFaviconLink + '\n<title>'), config.assets)
-  const availableAssets = statementImport ? [...assets, ...statementImportAssets] : [...assets]
-  const files = new Map(availableAssets.map(([path, [file, type]]) => [path, [packaged(file), type]]))
-
-  return withHostedAdmission({
-    host: new URL(hosting.origin).host,
-    writeOrigin: hosting.origin,
+  return registerHandler({
+    html, forecast, statementImport, host: new URL(hosting.origin).host, origin: hosting.origin,
     loadTrust() {
       const now = Math.floor(Date.now() / 1000)
       return now < hosting.expiresAt ? {config: trust, now} : null
     },
-  }, async (req, res) => {
+    readDatabase: operation => withDatabase(readSettings, operation),
+    editDatabase: operation => withDatabase(editSettings, operation),
+    forecastDatabase: operation => withDatabase(forecastSettings, operation),
+  })
+}
+
+function registerHandler({html, projection, forecast, statementImport, host, origin, loadTrust,
+  readDatabase, editDatabase, forecastDatabase}) {
+  const availableAssets = statementImport ? [...assets, ...statementImportAssets] : [...assets]
+  const files = new Map(html ? availableAssets.map(([path, [file, type]]) => [path, [packaged(file), type]]) : [])
+  // Match the canonical field order specified by the version 1 UI projection.
+  const writeContext = projection && encodeURIComponent(JSON.stringify(projection))
+
+  return withHostedAdmission({host, writeOrigin: origin, loadTrust}, async (req, res) => {
+    const json = (code, data) => send(res, code, projection ? {scope: projection, data} : data)
     try {
       const queryAt = req.url.indexOf('?')
       const path = queryAt < 0 ? req.url : req.url.slice(0, queryAt)
+      const edit = req.method === 'PUT' && req.url === '/scheduled'
+      const importing = statementImport && req.method === 'POST' && statementImportRoutes.includes(req.url)
+      if (writeContext && (edit || importing)) {
+        const contexts = []
+        for (let index = 0; index < req.rawHeaders.length; index += 2) {
+          if (req.rawHeaders[index].toLowerCase() === 'x-register-scope') contexts.push(req.rawHeaders[index + 1])
+        }
+        if (contexts.length !== 1 || contexts[0] !== writeContext) {
+          return json(409, {error: 'Refresh the account scope before writing.'})
+        }
+      }
       if (req.method === 'GET') {
-        if (path === '/' || path === '/index') return send(res, 200, html, 'text/html')
+        if (html && (path === '/' || path === '/index')) return send(res, 200, html, 'text/html')
+        if (projection && req.url === '/register-profile') return send(res, 200, projection)
         const file = files.get(req.url)
         if (file) return send(res, 200, ...file)
         if (forecast && req.url === '/saved-statement-closes') {
-          const result = await withDatabase(forecastSettings, db => db.readCandidateForecast(forecast))
-          return send(res, 200, result)
+          const result = await forecastDatabase(db => db.readCandidateForecast(forecast))
+          return json(200, result)
         }
         if (path === '/register-state') {
           const params = new URLSearchParams(queryAt < 0 ? '' : req.url.slice(queryAt + 1))
           if (forecast && params.size) {
             const range = forecastRange(params, forecast)
             if (!range) throw new ForecastRangeRefused()
-            const result = await withDatabase(forecastSettings, db => db.readCandidateForecast(forecast, range.statement, range.end))
-            return send(res, 200, result)
+            const result = await forecastDatabase(db => db.readCandidateForecast(forecast, range.statement, range.end))
+            return json(200, projection ? {...result, range} : result)
           }
           if (params.size && (params.size !== 1 || !params.has('statement'))) {
-            return send(res, 400, {error: 'Invalid register request.'})
+            return json(400, {error: 'Invalid register request.'})
           }
-          const result = await withDatabase(readSettings, db => db.readRegister(params.get('statement') || null))
-          return send(res, 200, result)
+          const result = await readDatabase(db => db.readRegister(params.get('statement') || null))
+          return json(200, result)
         }
         if (req.url === '/scheduled') {
-          const {entries} = await withDatabase(readSettings, db => db.readRegister())
-          return send(res, 200, entries)
+          const {entries} = await readDatabase(db => db.readRegister())
+          return json(200, entries)
         }
       }
-      if (statementImport && req.method === 'POST' && statementImportRoutes.includes(req.url)) {
-        return await statementImport(req, (code, payload) => send(res, code, payload), req.url === '/statement-import/confirm')
+      if (importing) {
+        return await statementImport(req, json, req.url === '/statement-import/confirm')
       }
-      if (req.method === 'PUT' && req.url === '/scheduled') {
+      if (edit) {
         const data = await readBody(req)
-        if (!data) return send(res, 400, {error: 'Invalid scheduled entry.'})
-        await withDatabase(editSettings, db => db.editScheduledEntry(data))
-        return send(res, 200, {saved: true})
+        if (!data) return json(400, {error: 'Invalid scheduled entry.'})
+        await editDatabase(db => db.editScheduledEntry(data))
+        return json(200, {saved: true})
       }
-      if (req.url === '/scheduled') return send(res, 405, {error: 'Method not allowed.'})
-      return send(res, 404, {error: 'Not found.'})
+      if (req.url === '/scheduled') return json(405, {error: 'Method not allowed.'})
+      return json(404, {error: 'Not found.'})
     } catch (error) {
       if (error instanceof ForecastRangeRefused) {
-        return send(res, 400, {error: 'Invalid or unavailable forecast range.'})
+        return json(400, {error: 'Invalid or unavailable forecast range.'})
       }
       if (error.message === 'Invalid register database request.') {
-        return send(res, 400, {error: 'Invalid register request.'})
+        return json(400, {error: 'Invalid register request.'})
       }
-      return send(res, 503, {error: 'Database operation could not be confirmed.'})
+      return json(503, {error: 'Database operation could not be confirmed.'})
     }
   })
 }

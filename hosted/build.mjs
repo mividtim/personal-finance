@@ -33,6 +33,7 @@ for (const file of [
   'local-register/candidate-statement-import.mjs', 'web/csv-parser.js',
   'local-register/candidate-config.mjs', 'src/favicon.ts', 'src/server/hosted-register.mjs',
   'src/server/hosted-admission.mjs', 'src/server/register-postgres.mjs', 'src/auth/access-owner.mjs',
+  'src/auth/hosted-access-keys.mjs',
   'release-config/schema.ts', 'release-config/bootstrap.mjs',
   ...[...assets.values(), ...statementImportAssets.values()].map(([file]) => file),
 ]) copy(file)
@@ -70,7 +71,7 @@ writeFileSync(join(output, 'config.json'), JSON.stringify({
   version: 3,
   routes: [{src: '^/$', dest: '/index'}],
 }, null, 2) + '\n')
-for (const route of ['/register-state', '/saved-statement-closes', '/scheduled', ...assets.keys(),
+for (const route of ['/register-profile', '/register-state', '/saved-statement-closes', '/scheduled', ...assets.keys(),
   ...statementImportAssets.keys(), ...statementImportRoutes]) {
   const alias = join(functions, route.slice(1) + '.func')
   mkdirSync(dirname(alias), {recursive: true})

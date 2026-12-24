@@ -3,7 +3,7 @@ import {spawn, spawnSync} from 'node:child_process'
 import {createHash, generateKeyPairSync, randomBytes, sign, X509Certificate} from 'node:crypto'
 import {once} from 'node:events'
 import {readFileSync, readdirSync, realpathSync, mkdtempSync, rmSync, writeFileSync, statSync} from 'node:fs'
-import {request} from 'node:https'
+import {createServer as createHttpsServer, request} from 'node:https'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
@@ -43,7 +43,9 @@ const privatePosting = 'Raw posting ' + random()
 const privateSource = 'private-source-' + random()
 const statementMemo = 'Synthetic statement ' + random()
 const otherMemo = 'Other account ' + random()
-let stage = 'initialization', container, app, browser, origin, port, identity
+const profileRoles = ['register_read', 'schedule_edit', 'forecast_read', 'statement_import']
+const profileLogins = [1, 2].flatMap(number => profileRoles.map(role => 'test_profile_' + number + '_' + role))
+let stage = 'initialization', container, app, browser, origin, port, identity, keyServer
 let appOutput = ''
 
 function command(program, args, input, cwd) {
@@ -63,11 +65,11 @@ const dataSnapshot = () => admin([
   'statement_close_provenance', 'check_intent', 'check_observation', 'csv_period_batches',
 ].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'))
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-function assertion(sub) {
-  const message = encode({alg: 'RS256', kid: 'fixture'}) + '.' + encode({
-    iss: issuer, aud: [audience], sub, email: 'owner@fixture.invalid', type: 'app', iat: now, nbf: now, exp: now + 900,
+function assertion(sub, {kid = 'fixture', signingIssuer = issuer, signingAudience = audience, signingKey = keys.privateKey} = {}) {
+  const message = encode({alg: 'RS256', kid}) + '.' + encode({
+    iss: signingIssuer, aud: [signingAudience], sub, email: 'owner@fixture.invalid', type: 'app', iat: now, nbf: now, exp: now + 900,
   })
-  return message + '.' + sign('sha256', Buffer.from(message), keys.privateKey).toString('base64url')
+  return message + '.' + sign('sha256', Buffer.from(message), signingKey).toString('base64url')
 }
 const owner = assertion(subject)
 
@@ -137,7 +139,7 @@ try {
   const packagedSops = join(fn, 'release-config/bin/sops')
   assert.ok(statSync(packagedSops).mode & 0o111)
   assert.equal(command(packagedSops, ['--version']).split('\n')[0], 'sops 3.12.2')
-  for (const path of ['register-state', 'saved-statement-closes', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1),
+  for (const path of ['register-profile', 'register-state', 'saved-statement-closes', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1),
     'statement-import', 'candidate-statement-import.js', 'statement-import/preview', 'statement-import/confirm']) {
     assert.equal(realpathSync(join(output, 'functions', path + '.func')), fn)
   }
@@ -168,7 +170,7 @@ try {
     await delay(250)
   }
   for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf',
-    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster, importer].join(',') +
+    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster, importer, ...profileLogins].join(',') +
     ' all scram-sha-256\nhost all all all reject\n']]) {
     docker(['exec', '-i', '-u', 'postgres', container, 'sh', '-c',
       'umask 077; cat > "$PGDATA/' + name + '"'], contents)
@@ -227,9 +229,9 @@ try {
       publicKey: keys.publicKey.export({type: 'spki', format: 'pem'}), expiresAt: now + 900,
       editConnectionUrl: db(editor, editPassword), databaseCa: certificate},
   }
-  function installFixture() {
+  function installFixture(document = config) {
     const encrypted = command(packagedSops, ['encrypt', '--age', recipient, '--input-type', 'json',
-      '--output-type', 'json', '--filename-override', 'release.sops.json'], JSON.stringify(config), dir)
+      '--output-type', 'json', '--filename-override', 'release.sops.json'], JSON.stringify(document), dir)
     assert.ok([readPassword, editPassword, forecastPassword, identity].every(value => !encrypted.includes(value)))
     writeFileSync(join(configDir, stageFile), encrypted)
   }
@@ -346,8 +348,12 @@ try {
   pass('Identical PUT leaves exactly one edited row and all rows unchanged, connections close')
 
   stage = 'synthetic approved close and dedicated capability grants'
+  admin(source('tests/scoped-register-rls.sql'))
+  admin(source('db/optional/candidate-scope.sql'))
   admin(source('db/optional/candidate-forecast-read.sql'))
   admin(`
+    INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+      VALUES ('${forecaster}', 'forecast', 'fictional-checking', '2033-12-31', '2035-12-31');
     INSERT INTO checkpoints (account, through_day, balance) VALUES
       ('fictional-checking','2034-11-30',120000), ('fictional-other','2034-11-30',33333);
     SELECT approve_statement_close('fictional-checking','2034-12-01','2034-12-31','fixture','dec',120000);
@@ -537,6 +543,8 @@ try {
   installFixture()
 
   admin(source('db/optional/candidate-statement-import.sql'))
+  admin(`INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+    VALUES ('${importer}', 'import', 'fictional-checking', '2034-01-01', '2034-12-31');`)
   admin("INSERT INTO checkpoints (account,through_day,balance) VALUES ('fictional-checking','2034-02-26',237500);")
   admin("SELECT create_scheduled_entry('fictional-checking','demo-bank-fee','2034-04-01',1,'Fictional bank fee',-11);")
   const grant = 'GRANT EXECUTE ON FUNCTION ' + importCapability + ' TO ' + importer + ';'
@@ -720,11 +728,217 @@ try {
   activityClosed()
   pass('Fresh process forecasts 279990 cents after an 11-cent debit before any replay. Grant revocation refuses confirmation and all sessions close')
 
+  stage = 'provisioned hosted profiles and pinned TLS key source'
+  await stop()
+  admin(source('db/optional/candidate-schedule-edit.sql'))
+  const rotated = generateKeyPairSync('rsa', {modulusLength: 2048})
+  let signingKeys = keys
+  let kid = 'profile-key'
+  let keyReads = 0
+  keyServer = createHttpsServer({key: readFileSync(key), cert: certificate}, (request, response) => {
+    if (request.url !== '/cdn-cgi/access/certs') {
+      response.writeHead(404).end()
+      return
+    }
+    keyReads++
+    response.writeHead(200, {'Content-Type': 'application/json', Age: '58'})
+    response.end(JSON.stringify({keys: [{...signingKeys.publicKey.export({format: 'jwk'}), kid, alg: 'RS256', use: 'sig'}]}))
+  }).listen(0, '127.0.0.1')
+  await once(keyServer, 'listening')
+  const signingIssuer = 'https://127.0.0.1:' + keyServer.address().port
+  const profileSecrets = []
+  for (const [index, year, reserveCents] of [[0, '2041', '9007199254740993'], [1, '2046', '72005']]) {
+    const [profileReader, profileEditor, profileForecaster, profileImporter] = profileLogins.slice(index * 4, index * 4 + 4)
+    const roles = [profileReader, profileEditor, profileForecaster, profileImporter]
+    const passwords = roles.map(() => random())
+    const account = 'opaque-test-' + random()
+    const memo = 'profile-memo-' + random()
+    const batch = 'profile-batch-' + random()
+    const ownerSubject = 'profile-owner-' + random()
+    profileSecrets.push(...passwords, account, memo, batch, ownerSubject)
+    const signingAudience = 'profile-audience-' + index
+    const register = {firstDay: year + '-02-05', lastDay: year + '-05-15'}
+    const editBounds = {firstDay: year + '-02-11', lastDay: year + '-05-14'}
+    const forecastBounds = {firstClose: year + '-02-01', lastDay: year + '-06-15', maxDays: 45}
+    const importBounds = {firstDay: year + '-02-10', lastDay: year + '-05-31', maxDays: 30, csvLabel: 'Fixture CSV ' + year}
+    const destinations = [
+      ['register-read', register.firstDay, register.lastDay],
+      ['schedule', editBounds.firstDay, editBounds.lastDay],
+      ['forecast', forecastBounds.firstClose, forecastBounds.lastDay],
+      ['import', importBounds.firstDay, importBounds.lastDay],
+    ]
+    const uri = index => db(roles[index], passwords[index])
+    const configured = {
+      schemaVersion: 3, target: stageFile, database: {connectionUrl: uri(0)},
+      auth: {mode: 'signed-owner', ownerSubject}, assets: {faviconUrl: icon}, features: {forecastRead: true},
+      hostedProfile: {account, accountId: 'test-' + year, displayLabel: 'Fixture ' + year,
+        currency: 'USD', reserveCents, register, edit: editBounds, databaseCa: certificate,
+        editConnectionUrl: uri(1), forecast: {...forecastBounds, connectionUrl: uri(2)},
+        statementImport: {...importBounds, connectionUrl: uri(3)},
+        access: {origin, host: new URL(origin).host, issuer: signingIssuer, audience: signingAudience, issuerCa: certificate}},
+    }
+    for (const bad of [
+      {reserveCents: 10000}, {currency: 'EUR'}, {editConnectionUrl: uri(0)},
+      {register: {...register, firstDay: year + '-02-30'}}, {edit: {...editBounds, lastDay: year + '-05-16'}},
+      {access: {...configured.hostedProfile.access, issuer: signingIssuer + '/keys'}},
+      {access: {...configured.hostedProfile.access, host: 'forwarded.fixture.invalid'}},
+    ]) {
+      installFixture({...configured, hostedProfile: {...configured.hostedProfile, ...bad}})
+      await checkBoot(stageFile, identity, false)
+    }
+    admin(`
+      INSERT INTO accounts (id, currency) VALUES ('${account}', 'USD');
+      ${roles.map((role, i) => `
+        CREATE ROLE ${role} LOGIN NOINHERIT PASSWORD '${passwords[i]}';
+        GRANT CONNECT ON DATABASE ${database} TO ${role};
+        GRANT USAGE ON SCHEMA public, easywind_scope TO ${role};
+        GRANT EXECUTE ON FUNCTION easywind_scope.for_session(text) TO ${role};
+        ${loginSettings.map(setting => `ALTER ROLE ${role} IN DATABASE ${database} SET ${setting};`).join('\n')}
+        INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+          VALUES ('${role}', '${destinations[i][0]}', '${account}', '${destinations[i][1]}', '${destinations[i][2]}');
+      `).join('\n')}
+      GRANT EXECUTE ON FUNCTION public.read_scheduled_entries(text), easywind_scope.allows(text,text,date),
+        easywind_scope.has_policy(regclass,name,"char",text,text) TO ${profileReader};
+      GRANT SELECT ON public.scheduled_entries TO ${profileReader};
+      CREATE POLICY candidate_register_read ON public.scheduled_entries FOR SELECT TO ${profileReader}
+        USING (easywind_scope.allows('register-read', account, effective));
+      GRANT EXECUTE ON FUNCTION public.candidate_edit_scheduled_entry(text,date,bigint,text,bigint) TO ${profileEditor};
+      GRANT EXECUTE ON FUNCTION ${capability} TO ${profileForecaster};
+      GRANT EXECUTE ON FUNCTION ${importCapability} TO ${profileImporter};
+      SELECT create_scheduled_entry('${account}', 'profile-edit', '${year}-03-01', 1, '${memo}', 9007199254740993);
+      SELECT create_scheduled_entry('${account}', 'before-scope', '${year}-02-04', 1, '${memo}', -105);
+      SELECT create_scheduled_entry('fictional-other', 'other-${year}', '${year}-03-01', 1, '${otherMemo}', -106);
+    `)
+    installFixture(configured)
+    await checkBoot(stageFile, identity)
+    const expectedProjection = {
+      version: 1, accountId: 'test-' + year, displayLabel: 'Fixture ' + year,
+      currency: 'USD', reserveCents, opening: 'approved-closes',
+      register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds,
+    }
+    const scopeContext = encodeURIComponent(JSON.stringify(expectedProjection))
+    const token = () => assertion(ownerSubject, {kid, signingIssuer, signingAudience, signingKey: signingKeys.privateKey})
+    const signed = (path, options = {}, proof = token()) => {
+      const headers = {[header]: proof, ...(options.method ? {'X-Register-Scope': scopeContext} : {}), ...options.headers}
+      if (headers['X-Register-Scope'] === undefined) delete headers['X-Register-Scope']
+      return call(path, {...options, authenticated: false, headers})
+    }
+    const output = (result, status) => {
+      assert.equal(result.status, status)
+      const body = JSON.parse(result.body)
+      assert.ok(!profileSecrets.some(value => result.body.includes(value) && value !== memo))
+      if (body.scope) {
+        assert.deepEqual(body.scope, expectedProjection)
+        return body.data
+      }
+      return body
+    }
+    const initialKeyReads = keyReads
+    const profile = output(await signed('/register-profile'), 200)
+    assert.equal(keyReads, initialKeyReads + 1)
+    assert.deepEqual(profile, expectedProjection)
+    await signed('/register-profile', {}, assertion(ownerSubject, {kid, signingIssuer,
+      signingAudience: 'different-audience', signingKey: signingKeys.privateKey})).then(result => output(result, 403))
+    await signed('/register-profile', {}, assertion(ownerSubject, {kid, signingIssuer: issuer,
+      signingAudience, signingKey: signingKeys.privateKey})).then(result => output(result, 403))
+    await signed('/register-profile', {}, assertion('other-owner', {kid, signingIssuer,
+      signingAudience, signingKey: signingKeys.privateKey})).then(result => output(result, 403))
+    await signed('/register-profile', {headers: {Host: 'wrong.fixture.invalid', 'X-Forwarded-Host': new URL(origin).host}})
+      .then(result => output(result, 403))
+    if (index === 0) {
+      const previous = token()
+      signingKeys = rotated
+      kid = 'rotated-profile-key'
+      await delay(2100)
+      const beforeRotation = keyReads
+      output(await signed('/register-profile'), 200)
+      assert.equal(keyReads, beforeRotation + 1)
+      output(await signed('/register-profile', {}, previous), 403)
+    }
+    const state = output(await signed('/register-state'), 200)
+    assert.deepEqual(state, {
+      entries: [{id: 'profile-edit', date: year + '-03-01', position: '1', description: memo, delta: '9007199254740993'}],
+      closes: [], checks: [],
+    })
+    output(await signed('/register-state?account=fictional-other'), 400)
+    output(await signed(ranged(year + '-03-01', year + '-02-10')), 400)
+    assert.deepEqual(output(await signed(approvedCloses), 200), [])
+    const writeEdit = data => ({method: 'PUT', headers: {Origin: origin, 'Content-Type': 'application/json'},
+      data: JSON.stringify(data)})
+    const edit = {id: 'profile-edit', date: year + '-03-02', position: '2', description: memo, delta: '-9007199254740997'}
+    for (const context of [undefined, 'previous-profile', [scopeContext, scopeContext]]) {
+      const attempt = writeEdit(edit)
+      output(await signed('/scheduled', {...attempt, headers: {...attempt.headers, 'X-Register-Scope': context}}), 409)
+    }
+    output(await signed('/scheduled', writeEdit({...edit, account: 'fictional-other'})), 400)
+    output(await signed('/scheduled', writeEdit({...edit, date: year + '-05-16'})), 400)
+    output(await signed('/scheduled', writeEdit({...edit, id: 'other-' + year})), 503)
+    output(await signed('/scheduled', writeEdit({...edit, id: 'before-scope'})), 503)
+    output(await signed('/scheduled', {...writeEdit(edit), headers: {...writeEdit(edit).headers, Origin: signingIssuer}}), 403)
+    assert.deepEqual(output(await signed('/scheduled', writeEdit(edit)), 200), {saved: true})
+    assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
+
+    admin(`UPDATE easywind_scope.capability SET last_day = '${year}-05-13' WHERE login_role = '${profileEditor}'::regrole;`)
+    output(await signed('/scheduled', writeEdit({...edit, delta: '42'})), 503)
+    assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
+    admin(`ALTER TABLE public.scheduled_entries DISABLE ROW LEVEL SECURITY;`)
+    output(await signed('/scheduled'), 503)
+    admin(`ALTER TABLE public.scheduled_entries ENABLE ROW LEVEL SECURITY;`)
+    admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
+    output(await signed('/register-state'), 503)
+    admin(`CREATE POLICY candidate_register_read ON public.scheduled_entries FOR SELECT TO ${profileReader}
+      USING (easywind_scope.allows('register-read', account, effective));`)
+
+    const statement = {batch, start: importBounds.firstDay, end: importBounds.firstDay,
+      opening: '90071992547409.93', closing: '90071992547409.92',
+      csv: csv([`${importBounds.firstDay},${importBounds.csvLabel},${memo},-0.01`])}
+    for (const wrongLabel of [account, 'fictional-other']) {
+      output(await signed(importPath('preview'), upload({...statement, csv: statement.csv.replace(importBounds.csvLabel, wrongLabel)})), 400)
+    }
+    output(await signed(importPath('preview'), upload({...statement, start: year + '-02-09'})), 400)
+    const preview = output(await signed(importPath('preview'), upload(statement)), 200)
+    assert.equal(preview.calculated, '9007199254740992')
+    const request = upload({...statement, preview: preview.preview})
+    output(await signed(importPath('confirm'), request), 422)
+    assert.deepEqual(output(await signed(approvedCloses), 200), [])
+    admin(`INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740993);`)
+    const [accepted, replayed] = await Promise.all([signed(importPath('confirm'), request), signed(importPath('confirm'), request)])
+    assert.deepEqual([accepted, replayed].map(result => output(result, 200).result).sort(), ['accepted', 'replayed'])
+    const closes = output(await signed(approvedCloses), 200)
+    assert.deepEqual(closes, [{date: statement.end, balance: '9007199254740992'}])
+    const end = year + '-03-10'
+    admin(`
+      SELECT create_scheduled_entry('${account}', 'prior-history', '${year}-01-15', 1, 'Synthetic old check', -101);
+      SELECT record_check_intent('${account}', 'prior-history', '${year}-01-16');
+      INSERT INTO workbook_entries (workbook, sheet, source_row, account, effective, description, delta)
+        VALUES ('${privateSource}', 'profile-history', ${index + 8}, '${account}', '${year}-01-17', '${privatePosting}', -101);
+      SELECT record_check_observation('${account}', '${privateSource}', 'profile-history', ${index + 8});
+      SELECT confirm_check_match('${account}', '${privateSource}', 'profile-history', ${index + 8}, 'prior-history');
+    `)
+    const range = output(await signed(ranged(end, statement.end)), 200)
+    assert.deepEqual(range, {entries: [edit], closes, checks: [], needsReview: false, range: {statement: statement.end, end}})
+    output(await signed(ranged(year + '-04-01', statement.end)), 400)
+    admin(`
+      INSERT INTO scheduled_entries(account,id,effective,position,description,delta)
+      SELECT '${account}', 'volume-' || n, '${year}-03-05', n, 'synthetic volume', 1 FROM generate_series(1, 401) n;
+    `)
+    output(await signed(ranged(end, statement.end)), 503)
+    admin(`DELETE FROM scheduled_entries WHERE account = '${account}' AND id LIKE 'volume-%';`)
+    admin(`UPDATE easywind_scope.capability SET account = 'fictional-other' WHERE login_role = '${profileImporter}'::regrole;
+      UPDATE easywind_scope.capability SET last_day = '${year}-06-14' WHERE login_role = '${profileForecaster}'::regrole;`)
+    output(await signed(importPath('confirm'), request), 503)
+    output(await signed(approvedCloses), 503)
+    assert.equal(admin(`SELECT count(*) FROM pg_stat_activity WHERE usename LIKE 'test_profile_%';`), '0')
+    admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
+    await stop()
+  }
+  pass('Two non-2034 encrypted profiles with separate TLS roles verified exact cents, scope and RLS refusal, signed admission and rotated HTTPS keys, no early closing balance, and import replay')
+
   stage = 'raw response, artifact and log canaries'
   const privateBytes = [privatePosting, privateSource, otherMemo, 'unrelated-credit']
   assert.ok(privateBytes.every(value => ![outstanding, matched, included].some(response => response.body.includes(value))))
   const forbiddenBytes = [readPassword, editPassword, forecastPassword, importPassword, adminPassword, identity, owner,
-    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes]
+    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes, ...profileSecrets]
   const dbLogs = spawnSync('docker', ['logs', container], {encoding: 'utf8', timeout: 10_000})
   assert.equal(dbLogs.status, 0)
   const logs = appOutput + dbLogs.stdout + dbLogs.stderr
@@ -745,6 +959,7 @@ try {
 } finally {
   await browser?.close()
   await stop()
+  if (keyServer) await new Promise(resolve => keyServer.close(resolve))
   if (container) docker(['rm', '-f', '-v', container])
   rmSync(dir, {recursive: true, force: true})
 }

@@ -385,8 +385,12 @@ host all all all reject
       FOR EACH ROW EXECUTE FUNCTION public.fixture_reject_memo();
   `)
   admin(source('tests/restricted-pg18-role.sql').replace(/\bpostgres\b/g, runtime))
+  admin(source('tests/scoped-register-rls.sql'))
+  admin(source('db/optional/candidate-scope.sql'))
   admin(source('db/optional/candidate-statement-import.sql'))
   admin(`GRANT CONNECT ON DATABASE ${database} TO ${privileged};
+    INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+      VALUES ('${importer}', 'import', 'fictional-checking', '2034-01-01', '2034-12-31');
     GRANT CONNECT ON DATABASE ${database} TO ${importer};
     GRANT USAGE ON SCHEMA public TO ${importer};
     GRANT EXECUTE ON FUNCTION public.candidate_stage_csv_period(text,date,date,numeric,numeric,jsonb) TO ${importer};

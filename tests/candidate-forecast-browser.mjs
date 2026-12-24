@@ -42,7 +42,10 @@ psql(`
 ` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user)
   .replace("USING (account = 'fictional-checking');",
     "USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');"))
-psql(readFileSync('db/optional/candidate-forecast-read.sql','utf8'))
+for (const file of ['tests/scoped-register-rls.sql', 'db/optional/candidate-scope.sql',
+  'db/optional/candidate-forecast-read.sql']) psql(readFileSync(file,'utf8'))
+psql(`INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+  VALUES ('${user}', 'forecast', '${account}', '${scope.firstClose}', '${scope.lastDay}');`)
 const logProfile = {
   log_statement:'none', log_duration:'off', log_min_duration_statement:'-1',
   log_min_duration_sample:'-1', log_transaction_sample_rate:'0',
