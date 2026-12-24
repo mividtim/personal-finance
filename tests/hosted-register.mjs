@@ -9,6 +9,8 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chromium} from 'playwright'
+import pg from 'pg'
+import {createRegisterPostgres} from '../src/server/register-postgres.mjs'
 
 const image = 'postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0'
 const database = 'easywind_synthetic'
@@ -45,6 +47,9 @@ const statementMemo = 'Synthetic statement ' + random()
 const otherMemo = 'Other account ' + random()
 const profileRoles = ['register_read', 'schedule_edit', 'forecast_read', 'statement_import']
 const profileLogins = [1, 2].flatMap(number => profileRoles.map(role => 'test_profile_' + number + '_' + role))
+const profileDatabases = [database, 'easywind_synthetic_second']
+const cloneDatabase = 'easywind_synthetic_clone'
+const cloneEditor = 'test_clone_schedule_edit'
 let stage = 'initialization', container, app, browser, origin, port, identity, keyServer
 let appOutput = ''
 
@@ -54,16 +59,16 @@ function command(program, args, input, cwd) {
   return result.stdout.trim()
 }
 const docker = (args, input) => command('docker', args, input)
-const admin = sql => docker(['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
-  '-U', 'fixture_admin', '-d', database], sql)
+const admin = (sql, target = database) => docker(['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
+  '-U', 'fixture_admin', '-d', target], sql)
 const pass = detail => process.stdout.write('PASS ' + detail + '\n')
 const source = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 const activityClosed = () => assert.equal(admin(`SELECT count(*) FROM pg_stat_activity
   WHERE usename IN ('${reader}', '${editor}', '${forecaster}', '${importer}');`), '0')
-const dataSnapshot = () => admin([
+const dataSnapshot = target => admin([
   'accounts', 'checkpoints', 'transfers', 'workbook_entries', 'scheduled_entries', 'scheduled_create_receipts',
   'statement_close_provenance', 'check_intent', 'check_observation', 'csv_period_batches',
-].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'))
+].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'), target)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 function assertion(sub, {kid = 'fixture', signingIssuer = issuer, signingAudience = audience, signingKey = keys.privateKey} = {}) {
   const message = encode({alg: 'RS256', kid}) + '.' + encode({
@@ -170,7 +175,10 @@ try {
     await delay(250)
   }
   for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf',
-    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster, importer, ...profileLogins].join(',') +
+    'local all fixture_admin trust\nhostssl ' + database + ' ' +
+    [reader, editor, forecaster, importer, ...profileLogins.slice(0, 4)].join(',') +
+    ' all scram-sha-256\nhostssl ' + profileDatabases[1] + ' ' + profileLogins.slice(4).join(',') +
+    ' all scram-sha-256\nhostssl ' + cloneDatabase + ' ' + cloneEditor +
     ' all scram-sha-256\nhost all all all reject\n']]) {
     docker(['exec', '-i', '-u', 'postgres', container, 'sh', '-c',
       'umask 077; cat > "$PGDATA/' + name + '"'], contents)
@@ -219,7 +227,8 @@ try {
   port = probe.address().port
   await new Promise(resolve => probe.close(resolve))
   origin = 'https://' + authority + ':' + port
-  const db = (role, password) => 'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + database
+  const db = (role, password, target = database) =>
+    'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + target
   const config = {
     schemaVersion: 2, target: stageFile,
     database: {connectionUrl: db(reader, readPassword)},
@@ -731,6 +740,8 @@ try {
   stage = 'provisioned hosted profiles and pinned TLS key source'
   await stop()
   admin(source('db/optional/candidate-schedule-edit.sql'))
+  admin(`CREATE DATABASE ${profileDatabases[1]} TEMPLATE ${database};
+    REVOKE ALL ON DATABASE ${profileDatabases[1]} FROM PUBLIC;`)
   const rotated = generateKeyPairSync('rsa', {modulusLength: 2048})
   let signingKeys = keys
   let kid = 'profile-key'
@@ -746,17 +757,22 @@ try {
   }).listen(0, '127.0.0.1')
   await once(keyServer, 'listening')
   const signingIssuer = 'https://127.0.0.1:' + keyServer.address().port
-  const profileSecrets = []
-  for (const [index, year, reserveCents] of [[0, '2041', '9007199254740993'], [1, '2046', '72005']]) {
+  const ownerSubject = 'profile-owner-' + random()
+  const profileSecrets = [ownerSubject]
+  let firstIncarnation, firstProjection
+  for (const [index, target] of profileDatabases.entries()) {
+    const run = sql => admin(sql, target)
+    const year = '2041'
+    const reserveCents = '9007199254740993'
     const [profileReader, profileEditor, profileForecaster, profileImporter] = profileLogins.slice(index * 4, index * 4 + 4)
     const roles = [profileReader, profileEditor, profileForecaster, profileImporter]
     const passwords = roles.map(() => random())
     const account = 'opaque-test-' + random()
     const memo = 'profile-memo-' + random()
     const batch = 'profile-batch-' + random()
-    const ownerSubject = 'profile-owner-' + random()
-    profileSecrets.push(...passwords, account, memo, batch, ownerSubject)
-    const signingAudience = 'profile-audience-' + index
+    const ledgerIncarnation = run('SELECT gen_random_uuid();')
+    profileSecrets.push(...passwords, account, memo, batch, ledgerIncarnation)
+    const signingAudience = 'profile-audience'
     const register = {firstDay: year + '-02-05', lastDay: year + '-05-15'}
     const editBounds = {firstDay: year + '-02-11', lastDay: year + '-05-14'}
     const forecastBounds = {firstClose: year + '-02-01', lastDay: year + '-06-15', maxDays: 45}
@@ -767,11 +783,11 @@ try {
       ['forecast', forecastBounds.firstClose, forecastBounds.lastDay],
       ['import', importBounds.firstDay, importBounds.lastDay],
     ]
-    const uri = index => db(roles[index], passwords[index])
+    const uri = index => db(roles[index], passwords[index], target)
     const configured = {
       schemaVersion: 3, target: stageFile, database: {connectionUrl: uri(0)},
       auth: {mode: 'signed-owner', ownerSubject}, assets: {faviconUrl: icon}, features: {forecastRead: true},
-      hostedProfile: {account, accountId: 'test-' + year, displayLabel: 'Fixture ' + year,
+      hostedProfile: {account, ledgerIncarnation, accountId: 'test-' + year, displayLabel: 'Fixture ' + year,
         currency: 'USD', reserveCents, register, edit: editBounds, databaseCa: certificate,
         editConnectionUrl: uri(1), forecast: {...forecastBounds, connectionUrl: uri(2)},
         statementImport: {...importBounds, connectionUrl: uri(3)},
@@ -779,6 +795,8 @@ try {
     }
     for (const bad of [
       {reserveCents: 10000}, {currency: 'EUR'}, {editConnectionUrl: uri(0)},
+      {ledgerIncarnation: undefined}, {ledgerIncarnation: ''}, {ledgerIncarnation: ledgerIncarnation + '\n'},
+      {ledgerIncarnation: '00000000-0000-0000-0000-000000000000'},
       {register: {...register, firstDay: year + '-02-30'}}, {edit: {...editBounds, lastDay: year + '-05-16'}},
       {access: {...configured.hostedProfile.access, issuer: signingIssuer + '/keys'}},
       {access: {...configured.hostedProfile.access, host: 'forwarded.fixture.invalid'}},
@@ -786,14 +804,14 @@ try {
       installFixture({...configured, hostedProfile: {...configured.hostedProfile, ...bad}})
       await checkBoot(stageFile, identity, false)
     }
-    admin(`
+    run(`
       INSERT INTO accounts (id, currency) VALUES ('${account}', 'USD');
       ${roles.map((role, i) => `
         CREATE ROLE ${role} LOGIN NOINHERIT PASSWORD '${passwords[i]}';
-        GRANT CONNECT ON DATABASE ${database} TO ${role};
+        GRANT CONNECT ON DATABASE ${target} TO ${role};
         GRANT USAGE ON SCHEMA public, easywind_scope TO ${role};
         GRANT EXECUTE ON FUNCTION easywind_scope.for_session(text) TO ${role};
-        ${loginSettings.map(setting => `ALTER ROLE ${role} IN DATABASE ${database} SET ${setting};`).join('\n')}
+        ${loginSettings.map(setting => `ALTER ROLE ${role} IN DATABASE ${target} SET ${setting};`).join('\n')}
         INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
           VALUES ('${role}', '${destinations[i][0]}', '${account}', '${destinations[i][1]}', '${destinations[i][2]}');
       `).join('\n')}
@@ -837,6 +855,30 @@ try {
     const profile = output(await signed('/register-profile'), 200)
     assert.equal(keyReads, initialKeyReads + 1)
     assert.deepEqual(profile, expectedProjection)
+    if (index === 0) {
+      firstIncarnation = ledgerIncarnation
+      firstProjection = profile
+    } else {
+      assert.notEqual(ledgerIncarnation, firstIncarnation)
+      assert.deepEqual(profile, firstProjection)
+    }
+    output(await signed('/register-state'), 503)
+    await stop()
+    // Installing the SQL alone creates no binding and cannot enable traffic.
+    run(source('db/optional/candidate-ledger-incarnation.sql'))
+    await checkBoot(stageFile, identity)
+    output(await signed('/register-state'), 503)
+    run(`
+      INSERT INTO easywind_scope.ledger_binding (account, incarnation, database_oid)
+      SELECT '${account}', '${ledgerIncarnation}', oid FROM pg_database WHERE datname = current_database();
+    `)
+    assert.equal(run(`SELECT bool_and(
+        has_database_privilege(role, '${target}', 'CONNECT')
+        AND NOT has_database_privilege(role, '${profileDatabases[1 - index]}', 'CONNECT')
+        AND NOT has_table_privilege(role, 'easywind_scope.ledger_binding',
+          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+        AND NOT has_any_column_privilege(role, 'easywind_scope.ledger_binding', 'SELECT,INSERT,UPDATE,REFERENCES')
+      ) FROM unnest(ARRAY[${roles.map(role => "'" + role + "'").join(',')}]) AS t(role);`), 't')
     await signed('/register-profile', {}, assertion(ownerSubject, {kid, signingIssuer,
       signingAudience: 'different-audience', signingKey: signingKeys.privateKey})).then(result => output(result, 403))
     await signed('/register-profile', {}, assertion(ownerSubject, {kid, signingIssuer: issuer,
@@ -878,16 +920,17 @@ try {
     assert.deepEqual(output(await signed('/scheduled', writeEdit(edit)), 200), {saved: true})
     assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
 
-    admin(`UPDATE easywind_scope.capability SET last_day = '${year}-05-13' WHERE login_role = '${profileEditor}'::regrole;`)
+    run(`UPDATE easywind_scope.capability SET last_day = '${year}-05-13' WHERE login_role = '${profileEditor}'::regrole;`)
     output(await signed('/scheduled', writeEdit({...edit, delta: '42'})), 503)
     assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
-    admin(`ALTER TABLE public.scheduled_entries DISABLE ROW LEVEL SECURITY;`)
+    run(`ALTER TABLE public.scheduled_entries DISABLE ROW LEVEL SECURITY;`)
     output(await signed('/scheduled'), 503)
-    admin(`ALTER TABLE public.scheduled_entries ENABLE ROW LEVEL SECURITY;`)
-    admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
+    run(`ALTER TABLE public.scheduled_entries ENABLE ROW LEVEL SECURITY;`)
+    run(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
     output(await signed('/register-state'), 503)
-    admin(`CREATE POLICY candidate_register_read ON public.scheduled_entries FOR SELECT TO ${profileReader}
+    run(`CREATE POLICY candidate_register_read ON public.scheduled_entries FOR SELECT TO ${profileReader}
       USING (easywind_scope.allows('register-read', account, effective));`)
+    run(`UPDATE easywind_scope.capability SET last_day = '${editBounds.lastDay}' WHERE login_role = '${profileEditor}'::regrole;`)
 
     const statement = {batch, start: importBounds.firstDay, end: importBounds.firstDay,
       opening: '90071992547409.93', closing: '90071992547409.92',
@@ -901,7 +944,7 @@ try {
     const request = upload({...statement, preview: preview.preview})
     output(await signed(importPath('confirm'), request), 422)
     assert.deepEqual(output(await signed(approvedCloses), 200), [])
-    admin(`
+    run(`
       SELECT create_scheduled_entry('${account}', 'prior-history', '${year}-01-15', 1, 'Synthetic old check', -101);
       SELECT record_check_intent('${account}', 'prior-history', '${year}-01-16');
       INSERT INTO workbook_entries (workbook, sheet, source_row, account, effective, description, delta)
@@ -910,6 +953,53 @@ try {
       SELECT confirm_check_match('${account}', '${privateSource}', 'profile-history', ${index + 8}, 'prior-history');
       INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740993);
     `)
+    stage = 'ledger binding refusal through the packaged TLS entry'
+    const beforeRefusals = profileDatabases.map(dataSnapshot)
+    const deniedEdit = writeEdit({...edit, delta: '42'})
+    const checkBindingRefusal = async () => {
+      output(await signed('/register-state'), 503)
+      output(await signed(approvedCloses), 503)
+      output(await signed('/scheduled', deniedEdit), 503)
+      output(await signed(importPath('confirm'), request), 503)
+      assert.deepEqual(profileDatabases.map(dataSnapshot), beforeRefusals)
+    }
+    run(`DELETE FROM easywind_scope.ledger_binding WHERE account = '${account}';`)
+    await checkBindingRefusal()
+    run(`INSERT INTO easywind_scope.ledger_binding (account, incarnation, database_oid)
+      SELECT '${account}', '${ledgerIncarnation}', oid FROM pg_database WHERE datname = current_database();`)
+    await stop()
+    installFixture({...configured, hostedProfile: {...configured.hostedProfile,
+      ledgerIncarnation: index === 0 ? run('SELECT gen_random_uuid();') : firstIncarnation}})
+    await checkBoot(stageFile, identity)
+    assert.deepEqual(output(await signed('/register-profile'), 200), expectedProjection)
+    await checkBindingRefusal()
+    await stop()
+    installFixture(configured)
+    await checkBoot(stageFile, identity)
+    pass(index === 0
+      ? 'Missing schema, missing DBA row and a wrong UUID fail closed. Scoped reads and both writes verify the binding in the database'
+      : 'Two distinct PostgreSQL databases and private accounts have identical public scope. Reusing the first UUID on the second denies reads, edits and confirms with both row/xmin snapshots unchanged')
+
+    stage = 'ledger registry permissions of the restricted TLS login'
+    const restricted = new pg.Client({connectionString: uri(1), ssl: {ca: certificate, rejectUnauthorized: true}})
+    await restricted.connect()
+    try {
+      const {rows} = await restricted.query(`SELECT ssl, (easywind_scope.for_session('schedule')).account IS NULL AS refused
+        FROM pg_stat_ssl WHERE pid = pg_backend_pid()`)
+      assert.deepEqual(rows, [{ssl: true, refused: true}])
+      for (const sql of [
+        'SELECT * FROM easywind_scope.ledger_binding',
+        'INSERT INTO easywind_scope.ledger_binding DEFAULT VALUES',
+        'UPDATE easywind_scope.ledger_binding SET incarnation = gen_random_uuid()',
+        'DELETE FROM easywind_scope.ledger_binding',
+        'TRUNCATE easywind_scope.ledger_binding',
+      ]) await assert.rejects(restricted.query(sql), {code: '42501'})
+    } finally {
+      await restricted.end()
+    }
+    pass('Disjoint database grants, TLS verified, runtime registry enumeration, creation, rotation and deletion denied')
+
+    stage = 'valid bound statement confirmation'
     const [accepted, replayed] = await Promise.all([signed(importPath('confirm'), request), signed(importPath('confirm'), request)])
     assert.deepEqual([accepted, replayed].map(result => output(result, 200).result).sort(), ['accepted', 'replayed'])
     const closes = output(await signed(approvedCloses), 200)
@@ -918,18 +1008,88 @@ try {
     const range = output(await signed(ranged(end, statement.end)), 200)
     assert.deepEqual(range, {entries: [edit], closes, checks: [], needsReview: false, range: {statement: statement.end, end}})
     output(await signed(ranged(year + '-04-01', statement.end)), 400)
-    admin(`
+    run(`
       INSERT INTO scheduled_entries(account,id,effective,position,description,delta)
       SELECT '${account}', 'volume-' || n, '${year}-03-05', n, 'synthetic volume', 1 FROM generate_series(1, 401) n;
     `)
     output(await signed(ranged(end, statement.end)), 503)
-    admin(`DELETE FROM scheduled_entries WHERE account = '${account}' AND id LIKE 'volume-%';`)
-    admin(`UPDATE easywind_scope.capability SET account = 'fictional-other' WHERE login_role = '${profileImporter}'::regrole;
+    run(`DELETE FROM scheduled_entries WHERE account = '${account}' AND id LIKE 'volume-%';`)
+
+    if (index === 1) {
+      stage = 'same target PostgreSQL restart'
+      await stop()
+      docker(['restart', container])
+      for (let attempt = 0; ; attempt++) {
+        try {
+          if (run("SELECT current_setting('ssl') = 'on' AND current_setting('listen_addresses') = '*';") === 't') break
+        } catch {}
+        if (attempt === 59) throw new Error('PostgreSQL fixture restart unavailable')
+        await delay(250)
+      }
+      await checkBoot(stageFile, identity)
+      const afterRestart = dataSnapshot(target)
+      assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
+      assert.deepEqual(output(await signed(approvedCloses), 200), closes)
+      assert.deepEqual(output(await signed(importPath('confirm'), request), 200), {result: 'replayed', end: statement.end})
+      assert.equal(dataSnapshot(target), afterRestart)
+      pass('Same database and application restart retain the binding, persisted edit and exact close. The import receipt replays without changes')
+
+      stage = 'isolated database clone binding and explicit reprovisioning'
+      const clonePassword = random()
+      profileSecrets.push(clonePassword)
+      run(`REVOKE CONNECT ON DATABASE ${target} FROM ${roles.join(',')};`)
+      admin(`CREATE DATABASE ${cloneDatabase} TEMPLATE ${target};
+        REVOKE ALL ON DATABASE ${cloneDatabase} FROM PUBLIC;
+        CREATE ROLE ${cloneEditor} LOGIN NOINHERIT PASSWORD '${clonePassword}';
+        GRANT CONNECT ON DATABASE ${cloneDatabase} TO ${cloneEditor};
+        ${loginSettings.map(setting => `ALTER ROLE ${cloneEditor} IN DATABASE ${cloneDatabase} SET ${setting};`).join('\n')}`)
+      const clone = sql => admin(sql, cloneDatabase)
+      assert.equal(clone(`SELECT incarnation = '${ledgerIncarnation}'
+        AND database_oid <> (SELECT oid FROM pg_database WHERE datname = current_database())
+        FROM easywind_scope.ledger_binding;`), 't')
+      assert.equal(clone(`SELECT NOT has_database_privilege('${profileEditor}', current_database(), 'CONNECT')
+        AND NOT has_database_privilege('${cloneEditor}', '${target}', 'CONNECT');`), 't')
+      clone(`GRANT USAGE ON SCHEMA public, easywind_scope TO ${cloneEditor};
+        GRANT EXECUTE ON FUNCTION easywind_scope.for_session(text),
+          public.candidate_edit_scheduled_entry(text,date,bigint,text,bigint) TO ${cloneEditor};
+        INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+          VALUES ('${cloneEditor}', 'schedule', '${account}', '${editBounds.firstDay}', '${editBounds.lastDay}');`)
+      const cloneWrite = async expected => {
+        const adapter = createRegisterPostgres(undefined, {
+          login: {host: '127.0.0.1', port: pgPort, database: cloneDatabase, user: cloneEditor, password: clonePassword},
+          databaseCa: certificate, capability: 'schedule', account, currency: 'USD', ...editBounds,
+          ledgerIncarnation: expected,
+        })
+        try {
+          await adapter.editScheduledEntry({...edit, delta: '42'})
+        } finally {
+          await adapter.close()
+        }
+      }
+      const cloneBefore = dataSnapshot(cloneDatabase)
+      await assert.rejects(cloneWrite(ledgerIncarnation), {message: 'Register database unavailable.'})
+      assert.equal(dataSnapshot(cloneDatabase), cloneBefore)
+      const freshIncarnation = clone(`UPDATE easywind_scope.ledger_binding SET incarnation = DEFAULT,
+        database_oid = (SELECT oid FROM pg_database WHERE datname = current_database())
+        WHERE account = '${account}' RETURNING incarnation;`)
+      assert.notEqual(freshIncarnation, ledgerIncarnation)
+      assert.notEqual(freshIncarnation, firstIncarnation)
+      await assert.rejects(cloneWrite(ledgerIncarnation), {message: 'Register database unavailable.'})
+      assert.equal(dataSnapshot(cloneDatabase), cloneBefore)
+      await cloneWrite(freshIncarnation)
+      assert.equal(clone(`SELECT delta FROM scheduled_entries WHERE account = '${account}' AND id = 'profile-edit';`), '42')
+      assert.equal(dataSnapshot(target), afterRestart)
+      run(`GRANT CONNECT ON DATABASE ${target} TO ${roles.join(',')};`)
+      pass('A same-cluster template copy carries the old UUID but fails at its new catalog OID. Dedicated credentials, explicit DBA reprovisioning and the fresh UUID allow only the clone edit')
+    }
+
+    stage = 'date and account restrictions after ledger verification'
+    run(`UPDATE easywind_scope.capability SET account = 'fictional-other' WHERE login_role = '${profileImporter}'::regrole;
       UPDATE easywind_scope.capability SET last_day = '${year}-06-14' WHERE login_role = '${profileForecaster}'::regrole;`)
     output(await signed(importPath('confirm'), request), 503)
     output(await signed(approvedCloses), 503)
     assert.equal(admin(`SELECT count(*) FROM pg_stat_activity WHERE usename LIKE 'test_profile_%';`), '0')
-    admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
+    run(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
     await stop()
   }
   pass('Two non-2034 encrypted profiles returned needsReview=false and empty closes for the unranged register over HTTPS and PostgreSQL TLS')
