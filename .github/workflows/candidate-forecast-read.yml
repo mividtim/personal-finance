@@ -9,7 +9,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Verify execute-only candidate forecast snapshot
+      - name: Verify execute-only forecast and schedule capabilities
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -28,12 +30,16 @@ jobs:
             if pg_isready >/dev/null 2>&1; then break; fi
             sleep 1
           done
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git rev-parse HEAD
           psql -XAtw -c 'SHOW server_version'
+          test "$(psql -XAtw -c 'SHOW server_version_num')" = 180006
           psql -XAtw -v ON_ERROR_STOP=1 -v legacy_sql="$legacy" \
             -f db/001.sql -f db/002-scheduled-entries.sql -f db/003-scheduled-create-receipts.sql \
             -f db/004-statement-close.sql -f db/005-check-cutoff.sql -f db/006-csv-period.sql \
-            -f db/007-scheduled-cancellation.sql -f tests/candidate-forecast-read.sql
-          echo 'Verified fixed scope, exact cross-year amounts, matched/outstanding effects, read-only role, refusal, and unchanged legacy range.'
+            -f db/007-scheduled-cancellation.sql -f db/008-monthly-checking.sql \
+            -f db/009-monthly-occurrence-skip.sql -f tests/candidate-forecast-read.sql
+          echo 'Verified explicitly provisioned fixture scope, exact cross-year amounts, matched/outstanding effects, read-only role, refusal, and unchanged legacy range.'
   signed-candidate-forecast-browser:
     runs-on: ubuntu-24.04
     steps:
