@@ -10,6 +10,8 @@ Forecast is enabled for this profile. The `hostedProfile` object specifies:
 
 - The private USD database `account`, a separate public `accountId`, a
   `displayLabel`, and canonical nonnegative `reserveCents` in string form.
+- The DBA-issued `ledgerIncarnation` UUID for that account and database.
+  See [ledger incarnation provisioning](per-136-ledger-incarnation.md).
 - Inclusive date bounds for `register` and `edit`. Edit is contained within
   the register window. Forecast specifies `firstClose`, `lastDay`, and
   `maxDays` up to 366. Optional `statementImport` specifies its own inclusive

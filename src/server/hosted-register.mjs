@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {assets, statementImportAssets, statementImportRoutes} from '../../hosted/assets.mjs'
 import {forecastRange} from '../../local-register/candidate-forecast.mjs'
 import {createStatementImport, fixtureStatementScope} from '../../local-register/candidate-statement-import.mjs'
-import {publicScopeRequestContext, registerScopeHeader} from '../../local-register/register-scope.mjs'
+import {publicRegisterScope, publicScopeRequestContext, registerScopeHeader} from '../../local-register/register-scope.mjs'
 import {
   scopedRegisterHtml, scopedStatementImportHtml, signedRegisterOptions, withoutRehearsal, withoutWorksheet,
 } from '../../local-register/signed-register-html.mjs'
@@ -73,10 +73,13 @@ function statementImporter(scope, runDatabase) {
 }
 
 function configuredRegister(config) {
-  const {account, publicProfile: projection, read, edit, forecast, databaseCa, host, origin, issuer,
+  const {account, ledgerIncarnation, publicProfile, read, edit, forecast, databaseCa, host, origin, issuer,
     audience, issuerCa} = config.hostedProfile
+  const projection = publicRegisterScope({...publicProfile, ledgerIncarnation})
+  if (!projection) throw new Error('Invalid hosted register scope.')
   const {currency, register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds} = projection
-  const scope = (login, capability, bounds) => Object.freeze({login, capability, databaseCa, account, currency, ...bounds})
+  const scope = (login, capability, bounds) =>
+    Object.freeze({login, capability, databaseCa, account, currency, ledgerIncarnation, ...bounds})
   const readScope = scope(read, 'register-read', register)
   const editScope = scope(edit, 'schedule', editBounds)
   const forecastScope = scope(forecast, 'forecast', {

@@ -112,14 +112,17 @@ PER-133 adds the version 1 `PublicRegisterScope` contract in
 `local-register/register-scope.mjs`. A trusted backend passes the projection
 to `scopedRegisterHtml(template, projection)` and
 `scopedStatementImportHtml(template, projection)`. The browser checks the
-public account ID, label, USD currency, exact reserve cents, opening
+public account ID, ledger incarnation, label, USD currency, exact reserve cents, opening
 availability, and each capability’s inclusive calendar bounds. An absent or
 invalid projection leaves the page disabled. The existing version 2 fixture
 launcher still serves the explicitly marked fixture templates.
 
 The scoped endpoints return `{scope, data}`. The server supplies the scope
 from trusted configuration and the browser compares it with the page
-projection before using the response. Ranged register data adds
+projection before using the response. The incarnation is the opaque
+nonsecret UUID provisioned for the database and private account. Every
+scoped database adapter checks that binding. The public projection exposes
+only the UUID and the public scope fields. Ranged register data adds
 `range: {statement, end}` and carries at most one close for the requested
 statement date. The unranged register carries an empty close list. Preview
 and confirm keep their existing payload shapes. The CSV account column
@@ -149,17 +152,20 @@ HOSTED_TEST_CHROMIUM=/usr/bin/chromium node tests/hosted-scope-browser.mjs \
 ```
 
 The packaged native HTTPS rehearsal also runs Chromium against the version
-3 listener and PostgreSQL 18 over TLS. For two generated accounts in 2041
-and 2046, the browser starts with no approved opening, edits a scheduled
+3 listener and PostgreSQL 18 over TLS. For two generated private accounts
+in separate databases, the browser starts with no approved opening, edits a scheduled
 entry, previews a statement, and sees confirmation refused before the
 fixture has a matching prior-day checkpoint. Once the fixture supplies the
 checkpoint, PostgreSQL accepts the exact confirmation once and replays it
 once. After a restart the saved close and edit are visible in the forecast.
 
-The test drops one acknowledgement after both confirmations reach the
-native handler. With the same scope, Chromium replays the original bytes.
-With a changed scope, the obsolete page receives a 409, disables writes,
-and prompts the operator to check what was saved. The checkpoint is
+The test drops acknowledgements after both confirmations reach the
+native handler. With the same binding, Chromium replays the original bytes.
+After a database and account switch with an identical visible profile,
+the obsolete edit and confirm pages both receive a 409, disable writes,
+and prompt the operator to check what was saved. Both ledgers stay unchanged
+on refusal. An independent writable copy requires the fencing and
+reprovisioning procedure in `docs/per-136-ledger-incarnation.md`. The checkpoint is
 seeded directly in the disposable fixture. The first-opening ceremony is
 tracked in PER-128.
 

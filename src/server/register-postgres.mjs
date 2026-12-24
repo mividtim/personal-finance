@@ -213,9 +213,10 @@ export function createRegisterPostgres(env = process.env, scope) {
       const gate = await client.query(backendAllowed, [config.user, config.database])
       if (gate.rows[0]?.allowed !== true) throw unavailable()
       if (scope) {
-        const {capability, account, currency, firstDay, lastDay} = scope
+        const {capability, account, currency, firstDay, lastDay, ledgerIncarnation} = scope
+        // The previous five-field gate refuses this shape, so an unupgraded database cannot serve v3.
         await client.query("SELECT set_config('easywind.expected_scope', $1, true)",
-          [JSON.stringify([capability, account, currency, firstDay, lastDay])])
+          [JSON.stringify([capability, account, currency, firstDay, lastDay, ledgerIncarnation])])
         const match = await client.query('SELECT (easywind_scope.for_session($1)).account IS NOT NULL AS allowed', [capability])
         if (match.rows[0]?.allowed !== true) throw unavailable()
       }

@@ -21,7 +21,7 @@ scriptAssets.delete('/statement-import')
 
 function profile(year, displayLabel, csvLabel, opening, reserveCents) {
   return {
-    version:1, accountId:randomUUID(), displayLabel, currency:'USD', reserveCents, opening,
+    version:1, ledgerIncarnation:randomUUID(), accountId:randomUUID(), displayLabel, currency:'USD', reserveCents, opening,
     register:{firstDay:`${year}-01-01`,lastDay:`${year}-12-31`},
     edit:{firstDay:`${year}-04-01`,lastDay:`${year}-04-30`},
     forecast:{firstClose:`${year}-03-31`,lastDay:`${year}-05-01`,maxDays:7},
@@ -286,7 +286,8 @@ ${betaDay},${beta.statementImport.csvLabel},Second fixture,+1.00`
   await text('#opening-status','No approved opening selected. No forecast shown.')
   assert.equal(await loc('#forecast-range, #saved-close-picker').count(),0)
   const used = requests.length
-  for (const projection of [undefined, {...beta,reserveCents:527}, {...beta,privateConnection:'fixture-only'}]) {
+  for (const projection of [undefined, {...beta,ledgerIncarnation:undefined}, {...beta,ledgerIncarnation:'fixture-only'},
+    {...beta,reserveCents:527}, {...beta,privateConnection:'fixture-only'}]) {
     active = projection
     await navigate('/')
     await text('#opening-status','Account scope unavailable.')

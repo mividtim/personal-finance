@@ -9,6 +9,8 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chromium} from 'playwright'
+import pg from 'pg'
+import {createRegisterPostgres} from '../src/server/register-postgres.mjs'
 
 const image = 'postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0'
 const database = 'easywind_synthetic'
@@ -45,6 +47,9 @@ const statementMemo = 'Synthetic statement ' + random()
 const otherMemo = 'Other account ' + random()
 const profileRoles = ['register_read', 'schedule_edit', 'forecast_read', 'statement_import']
 const profileLogins = [1, 2].flatMap(number => profileRoles.map(role => 'test_profile_' + number + '_' + role))
+const profileDatabases = [database, 'easywind_synthetic_second']
+const cloneDatabase = 'easywind_synthetic_clone'
+const cloneEditor = 'test_clone_schedule_edit'
 let stage = 'initialization', container, app, browser, origin, port, identity, keyServer
 let appOutput = ''
 
@@ -54,17 +59,25 @@ function command(program, args, input, cwd) {
   return result.stdout.trim()
 }
 const docker = (args, input) => command('docker', args, input)
-const admin = sql => docker(['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
-  '-U', 'fixture_admin', '-d', database], sql)
+const admin = (sql, target = database) => docker(['exec', '-i', container, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
+  '-U', 'fixture_admin', '-d', target], sql)
 const pass = detail => process.stdout.write('PASS ' + detail + '\n')
 const source = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 const activityClosed = () => assert.equal(admin(`SELECT count(*) FROM pg_stat_activity
   WHERE usename IN ('${reader}', '${editor}', '${forecaster}', '${importer}');`), '0')
-const dataSnapshot = () => admin([
+const dataSnapshot = target => admin([
   'accounts', 'checkpoints', 'transfers', 'workbook_entries', 'scheduled_entries', 'scheduled_create_receipts',
   'statement_close_provenance', 'check_intent', 'check_observation', 'csv_period_batches',
-].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'))
+].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'), target)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+async function freeLoopbackPort() {
+  const probe = createServer().listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const {port} = probe.address()
+  await new Promise(resolve => probe.close(resolve))
+  return port
+}
+
 function assertion(sub, {kid = 'fixture', signingIssuer = issuer, signingAudience = audience, signingKey = keys.privateKey} = {}) {
   const message = encode({alg: 'RS256', kid}) + '.' + encode({
     iss: signingIssuer, aud: [signingAudience], sub, email: 'owner@fixture.invalid', type: 'app', iat: now, nbf: now, exp: now + 900,
@@ -159,10 +172,11 @@ try {
     '-subj', '/CN=' + authority, '-addext', 'subjectAltName=DNS:' + authority + ',IP:127.0.0.1',
     '-keyout', key, '-out', crt])
   const certificate = readFileSync(crt, 'utf8')
-  container = docker(['run', '--detach', '--publish', '127.0.0.1::5432',
+  // Docker can change an automatically assigned publish port on restart.
+  const pgPort = String(await freeLoopbackPort())
+  container = docker(['run', '--detach', '--publish', '127.0.0.1:' + pgPort + ':5432',
     '-e', 'POSTGRES_USER=fixture_admin', '-e', 'POSTGRES_DB=' + database,
     '-e', 'POSTGRES_PASSWORD=' + adminPassword, image])
-  const pgPort = docker(['port', container, '5432/tcp']).split(':').at(-1)
   for (let attempt = 0; ; attempt++) {
     try {
       if (admin("SELECT current_setting('listen_addresses') = '*' AND current_setting('server_version_num')::int / 10000 = 18;") === 't') break
@@ -171,7 +185,10 @@ try {
     await delay(250)
   }
   for (const [name, contents] of [['server.key', readFileSync(key)], ['server.crt', certificate], ['pg_hba.conf',
-    'local all fixture_admin trust\nhostssl ' + database + ' ' + [reader, editor, forecaster, importer, ...profileLogins].join(',') +
+    'local all fixture_admin trust\nhostssl ' + database + ' ' +
+    [reader, editor, forecaster, importer, ...profileLogins.slice(0, 4)].join(',') +
+    ' all scram-sha-256\nhostssl ' + profileDatabases[1] + ' ' + profileLogins.slice(4).join(',') +
+    ' all scram-sha-256\nhostssl ' + cloneDatabase + ' ' + cloneEditor +
     ' all scram-sha-256\nhost all all all reject\n']]) {
     docker(['exec', '-i', '-u', 'postgres', container, 'sh', '-c',
       'umask 077; cat > "$PGDATA/' + name + '"'], contents)
@@ -215,12 +232,10 @@ try {
   pass('PostgreSQL ' + admin('SHOW server_version;') + ' requires TLS and restricts the separate read and edit roles')
 
   stage = 'packaged SOPS cold boot'
-  const probe = createServer().listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  port = probe.address().port
-  await new Promise(resolve => probe.close(resolve))
+  port = await freeLoopbackPort()
   origin = 'https://' + authority + ':' + port
-  const db = (role, password) => 'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + database
+  const db = (role, password, target = database) =>
+    'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + target
   const config = {
     schemaVersion: 2, target: stageFile,
     database: {connectionUrl: db(reader, readPassword)},
@@ -733,6 +748,8 @@ try {
   stage = 'provisioned hosted profiles and pinned TLS key source'
   await stop()
   admin(source('db/optional/candidate-schedule-edit.sql'))
+  admin(`CREATE DATABASE ${profileDatabases[1]} TEMPLATE ${database};
+    REVOKE ALL ON DATABASE ${profileDatabases[1]} FROM PUBLIC;`)
   const rotated = generateKeyPairSync('rsa', {modulusLength: 2048})
   let signingKeys = keys
   let kid = 'profile-key'
@@ -748,22 +765,28 @@ try {
   }).listen(0, '127.0.0.1')
   await once(keyServer, 'listening')
   const signingIssuer = 'https://127.0.0.1:' + keyServer.address().port
-  const profileSecrets = []
-  const profileTokens = []
-  const outsideAccount = account => admin(['checkpoints', 'scheduled_entries', 'workbook_entries',
+  const ownerSubject = 'profile-owner-' + random()
+  const profileSecrets = [ownerSubject]
+  const profileIncarnations = []
+  let firstIncarnation, firstProjection, oldTabs
+  const outsideAccount = (account, target) => admin(['checkpoints', 'scheduled_entries', 'workbook_entries',
     'statement_close_provenance', 'csv_period_batches'].map(table =>
     `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t WHERE account <> '${account}' ORDER BY 1;`
-  ).join('\n'))
-  for (const [index, year, reserveCents] of [[0, '2041', '9007199254740993'], [1, '2046', '72005']]) {
+  ).join('\n'), target)
+  for (const [index, target] of profileDatabases.entries()) {
+    const run = sql => admin(sql, target)
+    const year = '2041'
+    const reserveCents = '9007199254740993'
     const [profileReader, profileEditor, profileForecaster, profileImporter] = profileLogins.slice(index * 4, index * 4 + 4)
     const roles = [profileReader, profileEditor, profileForecaster, profileImporter]
     const passwords = roles.map(() => random())
     const account = 'opaque-test-' + random()
     const memo = 'profile-memo-' + random()
     const batch = 'profile-batch-' + random()
-    const ownerSubject = 'profile-owner-' + random()
-    profileSecrets.push(...passwords, account, memo, batch, ownerSubject)
-    const signingAudience = 'profile-audience-' + index
+    const ledgerIncarnation = run('SELECT gen_random_uuid();')
+    profileIncarnations.push(ledgerIncarnation)
+    profileSecrets.push(...passwords, account, memo, batch)
+    const signingAudience = 'profile-audience'
     const register = {firstDay: year + '-02-05', lastDay: year + '-05-15'}
     const editBounds = {firstDay: year + '-02-11', lastDay: year + '-05-14'}
     const forecastBounds = {firstClose: year + '-02-01', lastDay: year + '-06-15', maxDays: 45}
@@ -774,12 +797,12 @@ try {
       ['forecast', forecastBounds.firstClose, forecastBounds.lastDay],
       ['import', importBounds.firstDay, importBounds.lastDay],
     ]
-    const uri = index => db(roles[index], passwords[index])
-    const displayLabel = 'Fixture ' + year + (index === 0 ? ' & "<checking>"' : '')
+    const uri = index => db(roles[index], passwords[index], target)
+    const displayLabel = 'Fixture ' + year + ' & "<checking>"'
     const configured = {
       schemaVersion: 3, target: stageFile, database: {connectionUrl: uri(0)},
       auth: {mode: 'signed-owner', ownerSubject}, assets: {faviconUrl: icon}, features: {forecastRead: true},
-      hostedProfile: {account, accountId: 'test-' + year, displayLabel,
+      hostedProfile: {account, ledgerIncarnation, accountId: 'test-' + year, displayLabel,
         currency: 'USD', reserveCents, register, edit: editBounds, databaseCa: certificate,
         editConnectionUrl: uri(1), forecast: {...forecastBounds, connectionUrl: uri(2)},
         statementImport: {...importBounds, connectionUrl: uri(3)},
@@ -787,6 +810,8 @@ try {
     }
     for (const bad of [
       {reserveCents: 10000}, {currency: 'EUR'}, {editConnectionUrl: uri(0)},
+      {ledgerIncarnation: undefined}, {ledgerIncarnation: ''}, {ledgerIncarnation: ledgerIncarnation + '\n'},
+      {ledgerIncarnation: '00000000-0000-0000-0000-000000000000'},
       {register: {...register, firstDay: year + '-02-30'}}, {edit: {...editBounds, lastDay: year + '-05-16'}},
       {access: {...configured.hostedProfile.access, issuer: signingIssuer + '/keys'}},
       {access: {...configured.hostedProfile.access, host: 'forwarded.fixture.invalid'}},
@@ -794,14 +819,14 @@ try {
       installFixture({...configured, hostedProfile: {...configured.hostedProfile, ...bad}})
       await checkBoot(stageFile, identity, false)
     }
-    admin(`
+    run(`
       INSERT INTO accounts (id, currency) VALUES ('${account}', 'USD');
       ${roles.map((role, i) => `
         CREATE ROLE ${role} LOGIN NOINHERIT PASSWORD '${passwords[i]}';
-        GRANT CONNECT ON DATABASE ${database} TO ${role};
+        GRANT CONNECT ON DATABASE ${target} TO ${role};
         GRANT USAGE ON SCHEMA public, easywind_scope TO ${role};
         GRANT EXECUTE ON FUNCTION easywind_scope.for_session(text) TO ${role};
-        ${loginSettings.map(setting => `ALTER ROLE ${role} IN DATABASE ${database} SET ${setting};`).join('\n')}
+        ${loginSettings.map(setting => `ALTER ROLE ${role} IN DATABASE ${target} SET ${setting};`).join('\n')}
         INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
           VALUES ('${role}', '${destinations[i][0]}', '${account}', '${destinations[i][1]}', '${destinations[i][2]}');
       `).join('\n')}
@@ -815,27 +840,31 @@ try {
       GRANT EXECUTE ON FUNCTION ${importCapability} TO ${profileImporter};
       SELECT create_scheduled_entry('fictional-other', 'other-${year}', '${year}-03-01', 1, '${otherMemo}', -106);
     `)
-    const outsideBefore = outsideAccount(account)
+    const outsideBefore = outsideAccount(account, target)
+    const otherTarget = profileDatabases[1 - index]
+    const otherLedgerBefore = dataSnapshot(otherTarget)
     installFixture(configured)
     await checkBoot(stageFile, identity)
     const expectedProjection = {
-      version: 1, accountId: 'test-' + year, displayLabel,
+      version: 1, ledgerIncarnation, accountId: 'test-' + year, displayLabel,
       currency: 'USD', reserveCents, opening: 'approved-closes',
       register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds,
     }
     const scopeContext = encodeURIComponent(JSON.stringify(expectedProjection))
+    const {ledgerIncarnation: _, ...unboundProjection} = expectedProjection
+    const unboundContext = encodeURIComponent(JSON.stringify(unboundProjection))
     const token = () => assertion(ownerSubject, {kid, signingIssuer, signingAudience, signingKey: signingKeys.privateKey})
     const signed = (path, options = {}, proof = token()) => {
       const headers = {[header]: proof, ...(options.method ? {'X-Register-Scope': scopeContext} : {}), ...options.headers}
       if (headers['X-Register-Scope'] === undefined) delete headers['X-Register-Scope']
       return call(path, {...options, authenticated: false, headers})
     }
-    const output = (result, status) => {
+    const output = (result, status, expectedScope = expectedProjection) => {
       assert.equal(result.status, status)
       const body = JSON.parse(result.body)
-      assert.ok(!profileSecrets.some(value => result.body.includes(value) && value !== memo))
+      assert.ok(![...profileSecrets, target].some(value => result.body.includes(value) && value !== memo))
       if (body.scope) {
-        assert.deepEqual(body.scope, expectedProjection)
+        assert.deepEqual(body.scope, expectedScope)
         return body.data
       }
       return body
@@ -844,6 +873,30 @@ try {
     const profile = output(await signed('/register-profile'), 200)
     assert.equal(keyReads, initialKeyReads + 1)
     assert.deepEqual(profile, expectedProjection)
+    if (index === 0) {
+      firstIncarnation = ledgerIncarnation
+      firstProjection = profile
+    } else {
+      assert.notEqual(ledgerIncarnation, firstIncarnation)
+      assert.deepEqual(profile, {...firstProjection, ledgerIncarnation})
+    }
+    output(await signed('/register-state'), 503)
+    await stop()
+    // Installing the SQL alone creates no binding and cannot enable traffic.
+    run(source('db/optional/candidate-ledger-incarnation.sql'))
+    await checkBoot(stageFile, identity)
+    output(await signed('/register-state'), 503)
+    run(`
+      INSERT INTO easywind_scope.ledger_binding (account, incarnation, database_oid)
+      SELECT '${account}', '${ledgerIncarnation}', oid FROM pg_database WHERE datname = current_database();
+    `)
+    assert.equal(run(`SELECT bool_and(
+        has_database_privilege(role, '${target}', 'CONNECT')
+        AND NOT has_database_privilege(role, '${profileDatabases[1 - index]}', 'CONNECT')
+        AND NOT has_table_privilege(role, 'easywind_scope.ledger_binding',
+          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+        AND NOT has_any_column_privilege(role, 'easywind_scope.ledger_binding', 'SELECT,INSERT,UPDATE,REFERENCES')
+      ) FROM unnest(ARRAY[${roles.map(role => "'" + role + "'").join(',')}]) AS t(role);`), 't')
     await signed('/register-profile', {}, assertion(ownerSubject, {kid, signingIssuer,
       signingAudience: 'different-audience', signingKey: signingKeys.privateKey})).then(result => output(result, 403))
     await signed('/register-profile', {}, assertion(ownerSubject, {kid, signingIssuer: issuer,
@@ -862,8 +915,6 @@ try {
       assert.equal(keyReads, beforeRotation + 1)
       output(await signed('/register-profile', {}, previous), 403)
     }
-    for (const otherToken of profileTokens) output(await signed('/register-profile', {}, otherToken), 403)
-    profileTokens.push(token())
 
     stage = 'empty scoped Chromium register ' + year
     for (const [path, mime] of [
@@ -876,7 +927,8 @@ try {
       assert.equal(response.status, 200)
       assert.equal(response.headers['content-type'], mime + '; charset=utf-8')
       assert.equal(response.headers['x-content-type-options'], 'nosniff')
-      assert.ok([...profileSecrets, otherMemo, privateSource, privatePosting].every(value => !response.body.includes(value)))
+      assert.ok([...profileSecrets, target, otherMemo, privateSource, privatePosting].every(value =>
+        !response.body.includes(value)))
     }
     for (const path of ['/', '/statement-import', '/register-scope.mjs']) {
       assert.equal((await call(path, {authenticated: false})).status, 403)
@@ -889,7 +941,7 @@ try {
     await registerPage.getByRole('heading', {name: displayLabel, exact: true}).waitFor()
     assert.deepEqual(JSON.parse(await registerPage.locator('html').getAttribute('data-public-scope')), expectedProjection)
     assert.equal(await registerPage.locator('#default-horizon').textContent(),
-      'USD · Reserve ' + (index === 0 ? '$90,071,992,547,409.93' : '$720.05'))
+      'USD · Reserve $90,071,992,547,409.93')
     await registerPage.getByText('No approved opening selected. No forecast shown.', {exact: true}).waitFor()
     await registerPage.getByText('No scheduled entries in this range.', {exact: true}).waitFor()
     await registerPage.getByText('No usable approved statement closes.', {exact: true}).waitFor()
@@ -900,7 +952,7 @@ try {
     pass(year + ' Chromium shows a literal scoped label and exact reserve, with an empty register and no approved opening or sample forecast')
 
     stage = 'native scoped admission and Chromium edit ' + year
-    admin(`
+    run(`
       SELECT create_scheduled_entry('${account}', 'profile-edit', '${year}-03-01', 1, '${memo}', 9007199254740993);
       SELECT create_scheduled_entry('${account}', 'before-scope', '${year}-02-04', 1, '${memo}', -105);
     `)
@@ -915,7 +967,7 @@ try {
     const writeEdit = data => ({method: 'PUT', headers: {Origin: origin, 'Content-Type': 'application/json'},
       data: JSON.stringify(data)})
     const edit = {id: 'profile-edit', date: year + '-03-02', position: '2', description: memo, delta: '-9007199254740997'}
-    for (const context of [undefined, 'previous-profile', [scopeContext, scopeContext]]) {
+    for (const context of [undefined, unboundContext, [scopeContext, scopeContext]]) {
       const attempt = writeEdit(edit)
       output(await signed('/scheduled', {...attempt, headers: {...attempt.headers, 'X-Register-Scope': context}}), 409)
     }
@@ -938,16 +990,17 @@ try {
     assert.equal(await editReceipt.request().headerValue('x-register-scope'), scopeContext)
     assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
 
-    admin(`UPDATE easywind_scope.capability SET last_day = '${year}-05-13' WHERE login_role = '${profileEditor}'::regrole;`)
+    run(`UPDATE easywind_scope.capability SET last_day = '${year}-05-13' WHERE login_role = '${profileEditor}'::regrole;`)
     output(await signed('/scheduled', writeEdit({...edit, delta: '42'})), 503)
     assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
-    admin(`ALTER TABLE public.scheduled_entries DISABLE ROW LEVEL SECURITY;`)
+    run(`ALTER TABLE public.scheduled_entries DISABLE ROW LEVEL SECURITY;`)
     output(await signed('/scheduled'), 503)
-    admin(`ALTER TABLE public.scheduled_entries ENABLE ROW LEVEL SECURITY;`)
-    admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
+    run(`ALTER TABLE public.scheduled_entries ENABLE ROW LEVEL SECURITY;`)
+    run(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
     output(await signed('/register-state'), 503)
-    admin(`CREATE POLICY candidate_register_read ON public.scheduled_entries FOR SELECT TO ${profileReader}
+    run(`CREATE POLICY candidate_register_read ON public.scheduled_entries FOR SELECT TO ${profileReader}
       USING (easywind_scope.allows('register-read', account, effective));`)
+    run(`UPDATE easywind_scope.capability SET last_day = '${editBounds.lastDay}' WHERE login_role = '${profileEditor}'::regrole;`)
 
     stage = 'scoped Chromium statement refusal and fixture checkpoint ' + year
     const statement = {batch, start: importBounds.firstDay, end: importBounds.firstDay,
@@ -973,7 +1026,7 @@ try {
     for (const [name, value] of Object.entries(statement)) {
       await scopedImport.locator('#statement [name=' + name + ']').fill(value)
     }
-    const beforeRefusal = dataSnapshot()
+    const beforeRefusal = dataSnapshot(target)
     await previewScoped.click()
     await waitImport(reviewedText)
     const noCheckpoint = scopedImport.waitForResponse(response => response.url().endsWith(importPath('confirm')))
@@ -983,18 +1036,18 @@ try {
     const reviewedPayload = refusedReceipt.request().postData()
     await waitImport('Statement was refused. Preview it again before confirming.')
     assert.equal(await confirmScoped.isDisabled(), true)
-    assert.equal(dataSnapshot(), beforeRefusal)
+    assert.equal(dataSnapshot(target), beforeRefusal)
     assert.deepEqual(output(await signed(approvedCloses), 200), [])
     pass(year + ' Chromium preview reconciles 9007199254740992 cents; native confirm returns 422 with no prior-day checkpoint and no mutations')
     for (const action of ['preview', 'confirm']) {
       const attempt = action === 'preview' ? upload(statement) : request
-      for (const context of [undefined, 'previous-profile', [scopeContext, scopeContext]]) {
+      for (const context of [undefined, unboundContext, [scopeContext, scopeContext]]) {
         output(await signed(importPath(action), {...attempt, headers: {...attempt.headers, 'X-Register-Scope': context}}), 409)
       }
       output(await signed(importPath(action), {...attempt, headers: {...attempt.headers, Origin: signingIssuer}}), 403)
     }
-    assert.equal(dataSnapshot(), beforeRefusal)
-    admin(`
+    assert.equal(dataSnapshot(target), beforeRefusal)
+    run(`
       SELECT create_scheduled_entry('${account}', 'prior-history', '${year}-01-15', 1, 'Synthetic old check', -101);
       SELECT record_check_intent('${account}', 'prior-history', '${year}-01-16');
       INSERT INTO workbook_entries (workbook, sheet, source_row, account, effective, description, delta)
@@ -1003,11 +1056,91 @@ try {
       SELECT confirm_check_match('${account}', '${privateSource}', 'profile-history', ${index + 8}, 'prior-history');
       INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740994);
     `)
-    const wrongOpening = dataSnapshot()
+    const wrongOpening = dataSnapshot(target)
     output(await signed(importPath('confirm'), request), 422)
-    assert.equal(dataSnapshot(), wrongOpening)
-    admin(`UPDATE checkpoints SET balance = 9007199254740993
+    assert.equal(dataSnapshot(target), wrongOpening)
+    run(`UPDATE checkpoints SET balance = 9007199254740993
       WHERE account = '${account}' AND through_day = '${year}-02-09';`)
+    stage = 'ledger binding refusal through the packaged TLS entry'
+    const beforeRefusals = profileDatabases.map(dataSnapshot)
+    const deniedEdit = writeEdit({...edit, delta: '42'})
+    const checkBindingRefusal = async (projection = expectedProjection) => {
+      const exactWrite = attempt => ({...attempt, headers: {...attempt.headers,
+        'X-Register-Scope': encodeURIComponent(JSON.stringify(projection))}})
+      output(await signed('/register-state'), 503, projection)
+      output(await signed(approvedCloses), 503, projection)
+      output(await signed('/scheduled', exactWrite(deniedEdit)), 503, projection)
+      output(await signed(importPath('confirm'), exactWrite(request)), 503, projection)
+      assert.deepEqual(profileDatabases.map(dataSnapshot), beforeRefusals)
+    }
+    run(`DELETE FROM easywind_scope.ledger_binding WHERE account = '${account}';`)
+    await checkBindingRefusal()
+    run(`INSERT INTO easywind_scope.ledger_binding (account, incarnation, database_oid)
+      SELECT '${account}', '${ledgerIncarnation}', oid FROM pg_database WHERE datname = current_database();`)
+    await stop()
+    const wrongIncarnation = index === 0 ? run('SELECT gen_random_uuid();') : firstIncarnation
+    installFixture({...configured, hostedProfile: {...configured.hostedProfile, ledgerIncarnation: wrongIncarnation}})
+    await checkBoot(stageFile, identity)
+    const wrongProjection = {...expectedProjection, ledgerIncarnation: wrongIncarnation}
+    assert.deepEqual(output(await signed('/register-profile'), 200), wrongProjection)
+    await checkBindingRefusal(wrongProjection)
+    await stop()
+    installFixture(configured)
+    await checkBoot(stageFile, identity)
+    pass(index === 0
+      ? 'Missing schema, missing DBA row and a wrong UUID fail closed. Scoped reads and both writes verify the binding in the database'
+      : 'Two private databases and accounts have identical visible details. Reusing the first UUID on the second denies reads, edits and confirms with both row/xmin snapshots unchanged')
+
+    stage = 'ledger registry permissions of the restricted TLS login'
+    const restricted = new pg.Client({connectionString: uri(1), ssl: {ca: certificate, rejectUnauthorized: true}})
+    await restricted.connect()
+    try {
+      const {rows} = await restricted.query(`SELECT ssl, (easywind_scope.for_session('schedule')).account IS NULL AS refused
+        FROM pg_stat_ssl WHERE pid = pg_backend_pid()`)
+      assert.deepEqual(rows, [{ssl: true, refused: true}])
+      for (const sql of [
+        'SELECT * FROM easywind_scope.ledger_binding',
+        'INSERT INTO easywind_scope.ledger_binding DEFAULT VALUES',
+        'UPDATE easywind_scope.ledger_binding SET incarnation = gen_random_uuid()',
+        'DELETE FROM easywind_scope.ledger_binding',
+        'TRUNCATE easywind_scope.ledger_binding',
+      ]) await assert.rejects(restricted.query(sql), {code: '42501'})
+    } finally {
+      await restricted.end()
+    }
+    pass('Disjoint database grants, TLS verified, runtime registry enumeration, creation, rotation and deletion denied')
+
+    if (oldTabs) {
+      stage = 'stale Chromium writes after private ledger switch'
+      const changed = 'Account scope changed. Reload this page and check what was saved before trying again.'
+      const beforeStaleWrites = profileDatabases.map(dataSnapshot)
+      const oldEdit = oldTabs.editPage.waitForResponse(response =>
+        response.url() === origin + '/scheduled' && response.request().method() === 'PUT')
+      await oldTabs.editPage.locator('#save').click()
+      const editRefusal = await oldEdit
+      assert.equal(editRefusal.status(), 409)
+      assert.equal(await editRefusal.request().headerValue('x-register-scope'), oldTabs.scopeContext)
+      assert.equal(editRefusal.request().postDataJSON().id, edit.id)
+      assert.equal(editRefusal.request().postDataJSON().delta, '-107')
+      assert.deepEqual((await editRefusal.json()).scope, expectedProjection)
+      await oldTabs.editPage.getByText(changed, {exact: true}).waitFor()
+      assert.equal(await oldTabs.editPage.locator('#save').isDisabled(), true)
+
+      const oldConfirm = oldTabs.importPage.waitForResponse(response => response.url() === origin + importPath('confirm'))
+      await oldTabs.confirm.click()
+      const confirmRefusal = await oldConfirm
+      assert.equal(confirmRefusal.status(), 409)
+      assert.equal(await confirmRefusal.request().headerValue('x-register-scope'), oldTabs.scopeContext)
+      assert.equal(confirmRefusal.request().postData(), oldTabs.payload)
+      assert.deepEqual((await confirmRefusal.json()).scope, expectedProjection)
+      await oldTabs.waitImport(changed)
+      assert.equal(await oldTabs.confirm.isDisabled(), true)
+      assert.equal(await oldTabs.preview.isDisabled(), true)
+      assert.deepEqual(profileDatabases.map(dataSnapshot), beforeStaleWrites)
+      await oldTabs.context.close()
+      pass('Same owner, host and visible projection across two private databases and accounts. Old Chromium edit and exact pending confirm both return 409, disable writes and ask for reload and recheck. Both ledger row and xmin snapshots are unchanged')
+    }
+
     await previewScoped.click()
     await waitImport(reviewedText)
 
@@ -1037,71 +1170,140 @@ try {
     assert.equal(await scopedImport.locator('#statement [name=csv]').evaluate(field => field.readOnly), true)
     const closes = output(await signed(approvedCloses), 200)
     assert.deepEqual(closes, [{date: statement.end, balance: '9007199254740992'}])
-    const afterSave = dataSnapshot()
+    const afterSave = dataSnapshot(target)
     const altered = {...statement, closing: '90071992547409.91', csv: statement.csv.replace('-0.01', '-0.02')}
     const alteredPreview = output(await signed(importPath('preview'), upload(altered)), 200)
     output(await signed(importPath('confirm'), upload({...altered, preview: alteredPreview.preview})), 409)
-    assert.equal(dataSnapshot(), afterSave)
+    assert.equal(dataSnapshot(target), afterSave)
 
     stage = 'restart and scoped UI retry ' + year
     await stop()
-    const changedReserve = (BigInt(reserveCents) + 1n).toString()
-    if (index === 0) installFixture({...configured, hostedProfile: {...configured.hostedProfile, reserveCents: changedReserve}})
     await checkBoot(stageFile, identity)
-    const retryResponse = scopedImport.waitForResponse(response => response.url() === confirmationURL)
-    await confirmScoped.click()
-    const receipt = await retryResponse
-    assert.equal(receipt.request().postData(), confirmation.data)
-    assert.equal(await receipt.request().headerValue('x-register-scope'), scopeContext)
     if (index === 0) {
-      assert.equal(receipt.status(), 409)
-      assert.deepEqual((await receipt.json()).scope, {...expectedProjection, reserveCents: changedReserve})
-      await waitImport('Account scope changed. Reload this page and check what was saved before trying again.')
-      assert.equal(await confirmScoped.isDisabled(), true)
-      assert.equal(await previewScoped.isDisabled(), true)
-      await stop()
-      installFixture(configured)
-      await checkBoot(stageFile, identity)
-      pass(year + ' obsolete Chromium page sends the same retry after restart, gets native 409, and disables writes while the earlier committed close persists')
+      const editPage = await context.newPage()
+      assert.equal((await editPage.goto(origin + '/')).status(), 200)
+      await editPage.getByRole('button', {name: 'Edit ' + memo}).click()
+      await editPage.locator('#entry input[name=amount]').fill('-1.07')
+      oldTabs = {context, editPage, importPage: scopedImport, confirm: confirmScoped, preview: previewScoped,
+        waitImport, payload: confirmation.data, scopeContext}
     } else {
+      const retryResponse = scopedImport.waitForResponse(response => response.url() === confirmationURL)
+      await confirmScoped.click()
+      const receipt = await retryResponse
       assert.equal(receipt.status(), 200)
+      assert.equal(receipt.request().postData(), confirmation.data)
+      assert.equal(await receipt.request().headerValue('x-register-scope'), scopeContext)
       await waitImport('This statement was already saved.')
       pass(year + ' Chromium reuses the exact pending confirmation after restart and displays the native replay receipt')
     }
-    assert.equal(dataSnapshot(), afterSave)
-    assert.equal(outsideAccount(account), outsideBefore)
-    pass(year + ' concurrent exact confirmations accepted once and replayed once, changed confirmation refused, outside-account rows untouched')
+    assert.equal(dataSnapshot(target), afterSave)
+    assert.equal(outsideAccount(account, target), outsideBefore)
+    assert.equal(dataSnapshot(otherTarget), otherLedgerBefore)
+    pass(year + ' fresh Chromium edit and import stay on their authorized ledger. Concurrent exact confirms accept and replay once, changed confirmation is refused, and other account and database rows stay untouched')
 
     stage = 'persisted scoped Chromium forecast ' + year
     const end = year + '-03-10'
     const range = output(await signed(ranged(end, statement.end)), 200)
     assert.deepEqual(range, {entries: [edit], closes, checks: [], needsReview: false, range: {statement: statement.end, end}})
-    assert.equal((await scopedImport.goto(origin + '/')).status(), 200)
-    await scopedImport.getByRole('button', {name: 'Edit ' + memo}).waitFor()
-    await scopedImport.getByRole('combobox', {name: 'Saved statement close'}).selectOption(statement.end)
-    await scopedImport.getByLabel('Forecast end date').fill(end)
-    await scopedImport.getByRole('button', {name: 'Apply date range'}).click()
-    await scopedImport.getByText('Ending -$0.05 · Low -$0.05 · Overdraft', {exact: true}).waitFor()
-    assert.match(await scopedImport.locator('#opening-status').textContent(),
+    const forecastPage = await context.newPage()
+    assert.equal((await forecastPage.goto(origin + '/')).status(), 200)
+    await forecastPage.getByRole('button', {name: 'Edit ' + memo}).waitFor()
+    await forecastPage.getByRole('combobox', {name: 'Saved statement close'}).selectOption(statement.end)
+    await forecastPage.getByLabel('Forecast end date').fill(end)
+    await forecastPage.getByRole('button', {name: 'Apply date range'}).click()
+    await forecastPage.getByText('Ending -$0.05 · Low -$0.05 · Overdraft', {exact: true}).waitFor()
+    assert.match(await forecastPage.locator('#opening-status').textContent(),
       /Opening \$90,071,992,547,409\.92/)
-    assert.equal(await scopedImport.getByRole('button', {name: /^Edit /}).count(), 0)
+    assert.equal(await forecastPage.getByRole('button', {name: /^Edit /}).count(), 0)
     assert.ok([otherMemo, privatePosting, privateSource, ...profileSecrets.filter(value => value !== memo)]
       .every(value => !JSON.stringify(range).includes(value)))
-    await context.close()
+    await forecastPage.close()
+    if (index === 1) await context.close()
     pass(year + ' restarted Chromium shows the saved 9007199254740992-cent close and exact -5-cent read-only forecast after the persisted edit')
     output(await signed(ranged(year + '-04-01', statement.end)), 400)
-    admin(`
+    run(`
       INSERT INTO scheduled_entries(account,id,effective,position,description,delta)
       SELECT '${account}', 'volume-' || n, '${year}-03-05', n, 'synthetic volume', 1 FROM generate_series(1, 401) n;
     `)
     output(await signed(ranged(end, statement.end)), 503)
-    admin(`DELETE FROM scheduled_entries WHERE account = '${account}' AND id LIKE 'volume-%';`)
-    admin(`UPDATE easywind_scope.capability SET account = 'fictional-other' WHERE login_role = '${profileImporter}'::regrole;
+    run(`DELETE FROM scheduled_entries WHERE account = '${account}' AND id LIKE 'volume-%';`)
+
+    if (index === 1) {
+      stage = 'same target PostgreSQL restart'
+      await stop()
+      docker(['restart', container])
+      assert.equal(docker(['port', container, '5432/tcp']), '127.0.0.1:' + pgPort)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          if (run("SELECT current_setting('ssl') = 'on' AND current_setting('listen_addresses') = '*';") === 't') break
+        } catch {}
+        if (attempt === 59) throw new Error('PostgreSQL fixture restart unavailable')
+        await delay(250)
+      }
+      await checkBoot(stageFile, identity)
+      const afterRestart = dataSnapshot(target)
+      assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
+      assert.deepEqual(output(await signed(approvedCloses), 200), closes)
+      assert.deepEqual(output(await signed(importPath('confirm'), request), 200), {result: 'replayed', end: statement.end})
+      assert.equal(dataSnapshot(target), afterRestart)
+      pass('Same database and application restart retain the binding, persisted edit and exact close. The import receipt replays without changes')
+
+      stage = 'isolated database clone binding and explicit reprovisioning'
+      const clonePassword = random()
+      profileSecrets.push(clonePassword)
+      run(`REVOKE CONNECT ON DATABASE ${target} FROM ${roles.join(',')};`)
+      admin(`CREATE DATABASE ${cloneDatabase} TEMPLATE ${target};
+        REVOKE ALL ON DATABASE ${cloneDatabase} FROM PUBLIC;
+        CREATE ROLE ${cloneEditor} LOGIN NOINHERIT PASSWORD '${clonePassword}';
+        GRANT CONNECT ON DATABASE ${cloneDatabase} TO ${cloneEditor};
+        ${loginSettings.map(setting => `ALTER ROLE ${cloneEditor} IN DATABASE ${cloneDatabase} SET ${setting};`).join('\n')}`)
+      const clone = sql => admin(sql, cloneDatabase)
+      assert.equal(clone(`SELECT incarnation = '${ledgerIncarnation}'
+        AND database_oid <> (SELECT oid FROM pg_database WHERE datname = current_database())
+        FROM easywind_scope.ledger_binding;`), 't')
+      assert.equal(clone(`SELECT NOT has_database_privilege('${profileEditor}', current_database(), 'CONNECT')
+        AND NOT has_database_privilege('${cloneEditor}', '${target}', 'CONNECT');`), 't')
+      clone(`GRANT USAGE ON SCHEMA public, easywind_scope TO ${cloneEditor};
+        GRANT EXECUTE ON FUNCTION easywind_scope.for_session(text),
+          public.candidate_edit_scheduled_entry(text,date,bigint,text,bigint) TO ${cloneEditor};
+        INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+          VALUES ('${cloneEditor}', 'schedule', '${account}', '${editBounds.firstDay}', '${editBounds.lastDay}');`)
+      const cloneWrite = async expected => {
+        const adapter = createRegisterPostgres(undefined, {
+          login: {host: '127.0.0.1', port: pgPort, database: cloneDatabase, user: cloneEditor, password: clonePassword},
+          databaseCa: certificate, capability: 'schedule', account, currency: 'USD', ...editBounds,
+          ledgerIncarnation: expected,
+        })
+        try {
+          await adapter.editScheduledEntry({...edit, delta: '42'})
+        } finally {
+          await adapter.close()
+        }
+      }
+      const cloneBefore = dataSnapshot(cloneDatabase)
+      await assert.rejects(cloneWrite(ledgerIncarnation), {message: 'Register database unavailable.'})
+      assert.equal(dataSnapshot(cloneDatabase), cloneBefore)
+      const freshIncarnation = clone(`UPDATE easywind_scope.ledger_binding SET incarnation = DEFAULT,
+        database_oid = (SELECT oid FROM pg_database WHERE datname = current_database())
+        WHERE account = '${account}' RETURNING incarnation;`)
+      assert.notEqual(freshIncarnation, ledgerIncarnation)
+      assert.notEqual(freshIncarnation, firstIncarnation)
+      await assert.rejects(cloneWrite(ledgerIncarnation), {message: 'Register database unavailable.'})
+      assert.equal(dataSnapshot(cloneDatabase), cloneBefore)
+      await cloneWrite(freshIncarnation)
+      assert.equal(clone(`SELECT delta FROM scheduled_entries WHERE account = '${account}' AND id = 'profile-edit';`), '42')
+      assert.equal(dataSnapshot(target), afterRestart)
+      run(`GRANT CONNECT ON DATABASE ${target} TO ${roles.join(',')};`)
+      pass('A same-cluster template copy carries the old UUID but fails at its new catalog OID. Dedicated credentials, explicit DBA reprovisioning and the fresh UUID allow only the clone edit')
+    }
+
+    stage = 'date and account restrictions after ledger verification'
+    run(`UPDATE easywind_scope.capability SET account = 'fictional-other' WHERE login_role = '${profileImporter}'::regrole;
       UPDATE easywind_scope.capability SET last_day = '${year}-06-14' WHERE login_role = '${profileForecaster}'::regrole;`)
     output(await signed(importPath('confirm'), request), 503)
     output(await signed(approvedCloses), 503)
     assert.equal(admin(`SELECT count(*) FROM pg_stat_activity WHERE usename LIKE 'test_profile_%';`), '0')
-    admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
+    run(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
     await stop()
   }
   pass('Two non-2034 encrypted profiles returned needsReview=false and empty closes for the unranged register over HTTPS and PostgreSQL TLS')
@@ -1111,7 +1313,7 @@ try {
   const privateBytes = [privatePosting, privateSource, otherMemo, 'unrelated-credit']
   assert.ok(privateBytes.every(value => ![outstanding, matched, included].some(response => response.body.includes(value))))
   const forbiddenBytes = [readPassword, editPassword, forecastPassword, importPassword, adminPassword, identity, owner,
-    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes, ...profileSecrets]
+    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes, ...profileSecrets, ...profileIncarnations]
   const dbLogs = spawnSync('docker', ['logs', container], {encoding: 'utf8', timeout: 10_000})
   assert.equal(dbLogs.status, 0)
   const logs = appOutput + dbLogs.stdout + dbLogs.stderr
