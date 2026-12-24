@@ -858,7 +858,7 @@ try {
     const state = output(await signed('/register-state'), 200)
     assert.deepEqual(state, {
       entries: [{id: 'profile-edit', date: year + '-03-01', position: '1', description: memo, delta: '9007199254740993'}],
-      closes: [], checks: [],
+      closes: [], checks: [], needsReview: false,
     })
     output(await signed('/register-state?account=fictional-other'), 400)
     output(await signed(ranged(year + '-03-01', year + '-02-10')), 400)
@@ -932,7 +932,8 @@ try {
     admin(`DROP POLICY candidate_register_read ON public.scheduled_entries;`)
     await stop()
   }
-  pass('Two non-2034 encrypted profiles with separate TLS roles verified exact cents, scope and RLS refusal, signed admission and rotated HTTPS keys, no early closing balance, and import replay')
+  pass('Two non-2034 encrypted profiles returned needsReview=false and empty closes for the unranged register over HTTPS and PostgreSQL TLS')
+  pass('Separate TLS roles verified exact cents, scope and RLS refusal, signed admission and rotated HTTPS keys, no early closing balance, and import replay')
 
   stage = 'raw response, artifact and log canaries'
   const privateBytes = [privatePosting, privateSource, otherMemo, 'unrelated-credit']

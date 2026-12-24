@@ -253,7 +253,7 @@ export function createRegisterPostgres(env = process.env, scope) {
           const entries = await client.query(boundedEntries, [scope.account, scope.firstDay, scope.lastDay])
           if (entries.rows.length > 400 || entries.rows.some(row => row.id === null) ||
               Buffer.byteLength(JSON.stringify(entries.rows)) > 262144) throw unavailable()
-          return {entries: entries.rows, closes: [], checks: []}
+          return {entries: entries.rows, closes: [], checks: [], needsReview: false}
         })
       }
       if (statement !== null && !validDay(statement, earliestClose)) throw invalidRequest()
