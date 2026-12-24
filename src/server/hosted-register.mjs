@@ -70,10 +70,11 @@ function statementImporter(scope, runDatabase) {
 }
 
 function configuredRegister(config) {
-  const {account, publicProfile: projection, read, edit, forecast, databaseCa, host, origin, issuer,
+  const {account, ledgerIncarnation, publicProfile: projection, read, edit, forecast, databaseCa, host, origin, issuer,
     audience, issuerCa} = config.hostedProfile
   const {currency, register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds} = projection
-  const scope = (login, capability, bounds) => Object.freeze({login, capability, databaseCa, account, currency, ...bounds})
+  const scope = (login, capability, bounds) =>
+    Object.freeze({login, capability, databaseCa, account, currency, ledgerIncarnation, ...bounds})
   const readScope = scope(read, 'register-read', register)
   const editScope = scope(edit, 'schedule', editBounds)
   const forecastScope = scope(forecast, 'forecast', {
