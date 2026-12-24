@@ -17,4 +17,5 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git rev-parse HEAD
           bash tests/restricted-statement-staging.sh

@@ -1,9 +1,14 @@
 node_modules/
+__pycache__/
 .env*
 *.db*
 *.sqlite*
 *.sql
 !db/*.sql
+!migrations/fingerprint.sql
+!migrations/scoped-baseline.sql
+!migrations/scoped-state.sql
+!migrations/managed-release-catalog.sql
 *.csv
 *.xlsx
 *.pem
@@ -13,3 +18,5 @@ private/
 data/
 artifacts/
 .DS_Store
+
+.vercel/

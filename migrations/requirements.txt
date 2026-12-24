@@ -1,0 +1,3 @@
+pglast==8.9
+psycopg[binary]==3.3.11
+typing-extensions==4.16.0

@@ -35,9 +35,7 @@ const psql = input => execFileSync('psql', ['-XAtw','-v','ON_ERROR_STOP=1',
 psql(`CREATE ROLE ${user} LOGIN PASSWORD '${password}';
   SELECT create_scheduled_entry('fictional-checking','candidate-edit','2034-01-16',5,'Candidate seed',-125);
   SELECT create_scheduled_entry('fictional-checking','outside-horizon','2035-01-01',5,'Outside horizon',-500);
-  ` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user)
-  .replace("USING (account = 'fictional-checking');",
-    "USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');"))
+  ` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user))
 setupLogProfile()
 const committedDescription = "CI committed quote ' slash \\ b819df19"
 const retryDescription = 'CI replayed write 8af2bc1f'

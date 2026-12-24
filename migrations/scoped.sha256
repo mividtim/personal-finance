@@ -1,0 +1,6 @@
+18376a537bb84665310cf2b19fc7c4be8225488f0870f1776767cba9846c8313  scoped-baseline.sql
+438a7fee4afb201b7fdccb3dfefede17edf86b554fe59f7df9a62d01729016e7  ../db/optional/candidate-scope.sql
+aa78e063adc48dd01b714a0b0ec55877ddf52367e32689744ca35ce497fbcbf3  ../db/optional/candidate-schedule-edit.sql
+e84794017816eb8d6c27f93c761765d31bdeb2508bc9b1e6833d3fe7a9a5ad00  ../db/optional/candidate-forecast-read.sql
+6f99931cf9bbc26b0e01f0bc4d0685a97c7c2c310bc8b83c73c7e91fdfeb9901  ../db/optional/candidate-statement-import.sql
+bff089b7a7fd3f0982ba57f32824217d4c6aa25ca32b017b50c5027f420c83f5  ../db/optional/candidate-first-opening.sql

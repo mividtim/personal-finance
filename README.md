@@ -24,6 +24,18 @@ Try adding a −500 expense today. The forecast low should fall from $1,325
 to $825. Mark the expense scheduled, then shorten the horizon to today.
 The low should become $2,400 and the expense should stay scheduled.
 
+## Easy Wind favicon
+
+The offline app uses the bundled slate icon. A handler serving the app can
+pass the HTML template and resolved `releaseConfig.assets` to
+`renderFavicon` in `src/favicon.ts`. The renderer accepts the exact
+root-relative URLs `/icons/easy-wind-local-v1.svg`,
+`/icons/easy-wind-preview-v1.svg` and `/icons/easy-wind-production-v1.svg`.
+Serve `web/icons/` at `/icons/`. Missing or unsupported values keep the
+bundled slate icon. External URLs, including the synthetic `.invalid`
+bootstrap fixtures, fall back to slate. Update the asset filename version
+when its artwork changes so browsers use the new URL.
+
 ## Read the Lantern scenario over MCP
 
 Start the stdio server with `node mcp/forecast-stdio.mjs`. After MCP
@@ -62,6 +74,9 @@ test runs db/001.sql twice in a fresh in-memory PostgreSQL instance via PGlite.
 Transfers are same-currency pairs. Checkpoints represent end-of-day balances.
 An invalidated checkpoint retains its value for review. Never use a flagged
 checkpoint as the starting point for a projection.
+
+See the [ordered PostgreSQL 18 migration runner](migrations/README.md) for
+release checks, synthetic verification and rollback boundaries.
 
 ### Scheduled checking entries (synthetic PostgreSQL domain)
 

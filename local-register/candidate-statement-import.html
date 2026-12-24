@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-fixture-scope="fictional-checking">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import a fictional statement</title>
+<p><a href="/">Return to the register</a></p>
+<h1>Import a fictional checking statement</h1>
+<p>Use invented data only for <code>fictional-checking</code>. Enter one statement covering up to 62 days in 2034.</p>
+<form id="statement" method="post" action="/statement-import/preview" autocomplete="off">
+  <p><label>Statement reference <input name="batch" required maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}"></label></p>
+  <p><label>Period start <input name="start" type="date" min="2034-01-01" max="2034-12-31" required></label>
+    <label>Period end <input name="end" type="date" min="2034-01-01" max="2034-12-31" required></label></p>
+  <p><label>Statement opening ($) <input name="opening" inputmode="decimal" maxlength="16" required></label>
+    <label>Statement closing ($) <input name="closing" inputmode="decimal" maxlength="16" required></label></p>
+  <p id="csv-help">Use up to 400 rows. Begin with <code>date,account,description,amount</code> and use ISO dates and amounts with two decimal places.</p>
+  <p><label>Fictional CSV<br><textarea name="csv" rows="8" cols="56" maxlength="262144" aria-describedby="csv-help" required></textarea></label></p>
+  <button id="preview">Preview statement</button>
+  <button id="confirm" type="button" disabled>Confirm statement import</button>
+</form>
+<p><output id="import-status" aria-live="polite"></output></p>
+<table id="import-rows" hidden>
+  <caption>Statement rows for review</caption>
+  <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col">Amount</th></tr></thead>
+  <tbody></tbody>
+</table>
+<p><a id="saved-forecast" hidden>Open the forecast from this saved close</a></p>
+<script src="/exact-usd.js"></script>
+<script src="/candidate-statement-import.js"></script>
+</html>
