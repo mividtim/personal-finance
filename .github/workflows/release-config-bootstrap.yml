@@ -1,0 +1,36 @@
+name: Synthetic release configuration
+on:
+  push:
+    branches: [codex/per-119-sops-config-bootstrap]
+  pull_request:
+    paths:
+      - 'release-config/**'
+      - 'config/**'
+      - .sops.yaml
+      - tests/install-release-config-tools.sh
+      - tests/release-config-sops.mjs
+      - .github/workflows/release-config-bootstrap.yml
+permissions:
+  contents: read
+jobs:
+  release-config-bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install checksum-pinned upstream tools
+        run: bash tests/install-release-config-tools.sh "$RUNNER_TEMP/per-119-tools"
+      - name: Exercise the packaged bootstrap at the exact head
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          node --version
+          node tests/release-config-sops.mjs "$RUNNER_TEMP/per-119-tools"

@@ -1,0 +1,7 @@
+creation_rules:
+  - path_regex: ^config/local\.sops\.json$
+    age: age1tlyc4qtkq7g4uc0m0vnlfkqgjku80wwlmy2d3qe6x6g4lyny9apsre5gd7
+  - path_regex: ^config/preview\.sops\.json$
+    age: age1vyjpe3sgrsf2yg934xa864rlf5t0nde5c6r4sxlvr68gr4pckd8s6j75va
+  - path_regex: ^config/production\.sops\.json$
+    age: age1lll87ezgr7hsx46ls94nuztqhc4ra86hsx8hz9zl3hjea66c4cuqvygl0v
