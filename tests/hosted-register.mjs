@@ -901,12 +901,6 @@ try {
     const request = upload({...statement, preview: preview.preview})
     output(await signed(importPath('confirm'), request), 422)
     assert.deepEqual(output(await signed(approvedCloses), 200), [])
-    admin(`INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740993);`)
-    const [accepted, replayed] = await Promise.all([signed(importPath('confirm'), request), signed(importPath('confirm'), request)])
-    assert.deepEqual([accepted, replayed].map(result => output(result, 200).result).sort(), ['accepted', 'replayed'])
-    const closes = output(await signed(approvedCloses), 200)
-    assert.deepEqual(closes, [{date: statement.end, balance: '9007199254740992'}])
-    const end = year + '-03-10'
     admin(`
       SELECT create_scheduled_entry('${account}', 'prior-history', '${year}-01-15', 1, 'Synthetic old check', -101);
       SELECT record_check_intent('${account}', 'prior-history', '${year}-01-16');
@@ -914,7 +908,13 @@ try {
         VALUES ('${privateSource}', 'profile-history', ${index + 8}, '${account}', '${year}-01-17', '${privatePosting}', -101);
       SELECT record_check_observation('${account}', '${privateSource}', 'profile-history', ${index + 8});
       SELECT confirm_check_match('${account}', '${privateSource}', 'profile-history', ${index + 8}, 'prior-history');
+      INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740993);
     `)
+    const [accepted, replayed] = await Promise.all([signed(importPath('confirm'), request), signed(importPath('confirm'), request)])
+    assert.deepEqual([accepted, replayed].map(result => output(result, 200).result).sort(), ['accepted', 'replayed'])
+    const closes = output(await signed(approvedCloses), 200)
+    assert.deepEqual(closes, [{date: statement.end, balance: '9007199254740992'}])
+    const end = year + '-03-10'
     const range = output(await signed(ranged(end, statement.end)), 200)
     assert.deepEqual(range, {entries: [edit], closes, checks: [], needsReview: false, range: {statement: statement.end, end}})
     output(await signed(ranged(year + '-04-01', statement.end)), 400)
