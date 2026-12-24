@@ -110,7 +110,11 @@ async function stop() {
   if (!app) return
   const stopped = once(app, 'close')
   app.kill()
-  await stopped
+  if (await Promise.race([stopped, delay(3000, 'timeout', {ref: false})]) === 'timeout') {
+    // Chromium may retain a speculative TLS connection to this disposable listener.
+    app.kill('SIGKILL')
+    await stopped
+  }
   app = undefined
 }
 
@@ -690,13 +694,20 @@ try {
   await expectStatus('This statement was already saved.')
   const savedLink = importPage.getByRole('link', {name: 'Open the forecast from this saved close'})
   const savedHref = await savedLink.getAttribute('href')
+  assert.equal(savedHref, '/?statement=2034-03-31&end=2034-04-01')
   const afterSecond = dataSnapshot()
+  activityClosed()
+  await importPage.close()
+
+  stage = 'read-only forecast in a fresh process and Chromium context'
   await stop()
   await checkBoot(stageFile, identity)
-  assert.equal((await importPage.goto(origin + savedHref)).status(), 200)
-  await importPage.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending $2,799.90 · Low $2,799.90'),
+  const freshPage = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
+  assert.equal((await freshPage.goto(origin + savedHref)).status(), 200)
+  await freshPage.waitForFunction(() => document.querySelector('#forecast').textContent.startsWith('Ending $2,799.90 · Low $2,799.90'),
     undefined, {timeout: 10_000})
-  assert.match(await importPage.locator('#opening-status').textContent(), /Opening \$2,800\.01.*Forecast starts 2034-04-01/)
+  assert.match(await freshPage.locator('#opening-status').textContent(), /Opening \$2,800\.01.*Forecast starts 2034-04-01/)
+  await freshPage.close()
   const freshRange = await call(ranged('2034-04-01', second.end))
   assert.equal(freshRange.status, 200)
   assert.deepEqual(JSON.parse(freshRange.body), {entries: [
