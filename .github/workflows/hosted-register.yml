@@ -5,6 +5,8 @@ on:
       - 'hosted/**'
       - 'src/server/**'
       - 'src/favicon.ts'
+      - 'local-register/register.*'
+      - 'local-register/register-scope.mjs'
       - 'local-register/signed-register-html.mjs'
       - 'local-register/candidate-forecast.mjs'
       - 'local-register/candidate-config.mjs'
@@ -50,8 +52,23 @@ jobs:
             npx playwright --version
             node tests/hosted-register.mjs "$RUNNER_TEMP/per-115-tools"
           } 2>&1 | tee "$RUNNER_TEMP/hosted-register.txt"
+      - name: Exercise projected register and import in packaged Chromium
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+            uname -srmo
+            node --version
+            node hosted/build.mjs "$RUNNER_TEMP/per-115-tools/sops" "$RUNNER_TEMP/per-133-output"
+            HOSTED_TEST_SCRATCH="$RUNNER_TEMP" node tests/hosted-scope-browser.mjs "$RUNNER_TEMP/per-133-output/functions/index.func"
+          } 2>&1 | tee "$RUNNER_TEMP/hosted-scope.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: hosted-register-transcript
-          path: ${{ runner.temp }}/hosted-register.txt
+          path: |
+            ${{ runner.temp }}/hosted-register.txt
+            ${{ runner.temp }}/hosted-scope.txt
