@@ -70,6 +70,14 @@ const dataSnapshot = target => admin([
   'statement_close_provenance', 'check_intent', 'check_observation', 'csv_period_batches',
 ].map(table => `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t ORDER BY 1;`).join('\n'), target)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+async function freeLoopbackPort() {
+  const probe = createServer().listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const {port} = probe.address()
+  await new Promise(resolve => probe.close(resolve))
+  return port
+}
+
 function assertion(sub, {kid = 'fixture', signingIssuer = issuer, signingAudience = audience, signingKey = keys.privateKey} = {}) {
   const message = encode({alg: 'RS256', kid}) + '.' + encode({
     iss: signingIssuer, aud: [signingAudience], sub, email: 'owner@fixture.invalid', type: 'app', iat: now, nbf: now, exp: now + 900,
@@ -163,10 +171,11 @@ try {
     '-subj', '/CN=' + authority, '-addext', 'subjectAltName=DNS:' + authority + ',IP:127.0.0.1',
     '-keyout', key, '-out', crt])
   const certificate = readFileSync(crt, 'utf8')
-  container = docker(['run', '--detach', '--publish', '127.0.0.1::5432',
+  // Docker can change an automatically assigned publish port on restart.
+  const pgPort = String(await freeLoopbackPort())
+  container = docker(['run', '--detach', '--publish', '127.0.0.1:' + pgPort + ':5432',
     '-e', 'POSTGRES_USER=fixture_admin', '-e', 'POSTGRES_DB=' + database,
     '-e', 'POSTGRES_PASSWORD=' + adminPassword, image])
-  const pgPort = docker(['port', container, '5432/tcp']).split(':').at(-1)
   for (let attempt = 0; ; attempt++) {
     try {
       if (admin("SELECT current_setting('listen_addresses') = '*' AND current_setting('server_version_num')::int / 10000 = 18;") === 't') break
@@ -222,10 +231,7 @@ try {
   pass('PostgreSQL ' + admin('SHOW server_version;') + ' requires TLS and restricts the separate read and edit roles')
 
   stage = 'packaged SOPS cold boot'
-  const probe = createServer().listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  port = probe.address().port
-  await new Promise(resolve => probe.close(resolve))
+  port = await freeLoopbackPort()
   origin = 'https://' + authority + ':' + port
   const db = (role, password, target = database) =>
     'postgresql://' + role + ':' + password + '@127.0.0.1:' + pgPort + '/' + target
@@ -1019,6 +1025,7 @@ try {
       stage = 'same target PostgreSQL restart'
       await stop()
       docker(['restart', container])
+      assert.equal(docker(['port', container, '5432/tcp']), '127.0.0.1:' + pgPort)
       for (let attempt = 0; ; attempt++) {
         try {
           if (run("SELECT current_setting('ssl') = 'on' AND current_setting('listen_addresses') = '*';") === 't') break
