@@ -1,0 +1,27 @@
+name: Synthetic hosted request admission
+on:
+  pull_request:
+    paths:
+      - src/auth/access-owner.mjs
+      - src/server/hosted-admission.mjs
+      - tests/hosted-admission.test.mjs
+      - .github/workflows/hosted-admission.yml
+permissions:
+  contents: read
+jobs:
+  native-http-admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Exercise the native HTTP entry point at the exact head
+        run: |
+          git rev-parse HEAD
+          node --version
+          node --test tests/hosted-admission.test.mjs
