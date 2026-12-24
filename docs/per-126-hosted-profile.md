@@ -57,4 +57,6 @@ Chromium job where #110 and #111 touched the same workflow. This child
 provisions the scope registry and RLS explicitly in fixtures that previously
 used the older SQL surface. The standalone loopback import test switches a
 single disposable login's scope row between forecast and import to
-preserve that rehearsal. The packaged path verifies separate TLS logins.
+preserve that rehearsal. The forecast browser checks the review flag without
+expecting unmatched posting details removed by the scoped SQL wrapper. The
+packaged path verifies separate TLS logins.

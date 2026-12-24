@@ -39,9 +39,7 @@ psql(`
     VALUES ('fictional','posted',2,'fictional-checking','2035-01-08','Other check posting',-1234);
   SELECT record_check_observation('fictional-checking','fictional','posted',2);
   SELECT confirm_check_match('fictional-checking','fictional','posted',2,'other-check');
-` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user)
-  .replace("USING (account = 'fictional-checking');",
-    "USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');"))
+` + readFileSync('tests/restricted-pg18-role.sql','utf8').replace(/\bpostgres\b/g,user))
 for (const file of ['tests/scoped-register-rls.sql', 'db/optional/candidate-scope.sql',
   'db/optional/candidate-forecast-read.sql']) psql(readFileSync(file,'utf8'))
 psql(`INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
@@ -259,8 +257,11 @@ try {
   `)
   await page.reload()
   await page.getByText('Projection withheld: review tracked checks', {exact:false}).waitFor()
-  assert.match(await page.locator('#check-list').textContent(), /Unmatched posting.*Needs review/)
-  console.log('An unresolved February posting withheld the forecast.')
+  const review = (await get(requestRange('2035-02-05','2035-01-31'))).body
+  assert.equal(review.needsReview, true)
+  assert.deepEqual(review.checks.map(({id}) => id), ['mailed-check', 'other-check'])
+  assert.doesNotMatch(JSON.stringify(review), /Unmatched posting|fictional.*posted/)
+  console.log('An unresolved February posting withheld the forecast while the response retained only tracked check IDs.')
 
   psql("UPDATE checkpoints SET needs_review = true WHERE account = 'fictional-checking' AND through_day='2034-12-31';")
   assert.deepEqual((await get('/saved-statement-closes')).body,[{date:'2035-01-31',balance:'93766'}])
