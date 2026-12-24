@@ -4,6 +4,7 @@
 /**
  * @typedef {object} PublicRegisterScope
  * @property {1} version
+ * @property {string} ledgerIncarnation Opaque nonsecret ID of the provisioned ledger
  * @property {string} accountId Opaque public identifier, independent of CSV labels
  * @property {string} displayLabel
  * @property {'USD'} currency
@@ -47,9 +48,12 @@ function dayLimit(value, max) {
 
 /** @param {unknown} value @returns {PublicRegisterScope | null} */
 export function publicRegisterScope(value) {
-  if (!keys(value, 'accountId,currency,displayLabel,edit,forecast,opening,register,reserveCents,statementImport,version')) return null
-  const {version, accountId, displayLabel, currency, reserveCents, register, edit, forecast, statementImport, opening} = value
+  if (!keys(value, 'accountId,currency,displayLabel,edit,forecast,ledgerIncarnation,opening,register,reserveCents,statementImport,version')) return null
+  const {version, ledgerIncarnation, accountId, displayLabel, currency, reserveCents, register, edit, forecast,
+    statementImport, opening} = value
   if (version !== 1 || !text(accountId, 128) || !text(displayLabel, 128) || currency !== 'USD' ||
+      typeof ledgerIncarnation !== 'string' || ledgerIncarnation.length !== 36 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ledgerIncarnation) ||
       !cents(reserveCents) || BigInt(reserveCents) < 0n ||
       !keys(register, 'firstDay,lastDay') || !bounds(register.firstDay, register.lastDay)) return null
   if (edit !== null && (!keys(edit, 'firstDay,lastDay') || !bounds(edit.firstDay, edit.lastDay) ||
@@ -63,7 +67,7 @@ export function publicRegisterScope(value) {
       !bounds(statementImport.firstDay, statementImport.lastDay) ||
       !dayLimit(statementImport.maxDays, 62) || !text(statementImport.csvLabel, 128))) return null
   return {
-    version, accountId, displayLabel, currency, reserveCents, opening,
+    version, ledgerIncarnation, accountId, displayLabel, currency, reserveCents, opening,
     register:{firstDay:register.firstDay, lastDay:register.lastDay},
     edit:edit && {firstDay:edit.firstDay, lastDay:edit.lastDay},
     forecast:forecast && {firstClose:forecast.firstClose, lastDay:forecast.lastDay, maxDays:forecast.maxDays},

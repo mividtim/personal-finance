@@ -153,7 +153,8 @@ try {
   assert.ok(statSync(packagedSops).mode & 0o111)
   assert.equal(command(packagedSops, ['--version']).split('\n')[0], 'sops 3.12.2')
   for (const path of ['register-profile', 'register-state', 'saved-statement-closes', 'scheduled', 'register.js', 'exact-usd.js', icon.slice(1),
-    'statement-import', 'candidate-statement-import.js', 'statement-import/preview', 'statement-import/confirm']) {
+    'register-scope.mjs', 'register-csv-parser.js', 'statement-import', 'candidate-statement-import.js',
+    'statement-import/preview', 'statement-import/confirm']) {
     assert.equal(realpathSync(join(output, 'functions', path + '.func')), fn)
   }
   const configDir = join(fn, 'config')
@@ -300,6 +301,7 @@ try {
     args: ['--no-proxy-server', '--host-resolver-rules=MAP ' + authority + ' 127.0.0.1, MAP * ~NOTFOUND',
       '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64')],
   })
+  pass('Chromium ' + browser.version() + ' started with fixture certificate pin')
   const page = await browser.newPage({extraHTTPHeaders: {[header]: owner}})
   stage = 'Chromium decodes the linked favicon through packaged HTTPS entry'
   const svgServed = once(app.stdout, 'data', {signal: AbortSignal.timeout(12_000)}).catch(() => [])
@@ -765,7 +767,12 @@ try {
   const signingIssuer = 'https://127.0.0.1:' + keyServer.address().port
   const ownerSubject = 'profile-owner-' + random()
   const profileSecrets = [ownerSubject]
-  let firstIncarnation, firstProjection
+  const profileIncarnations = []
+  let firstIncarnation, firstProjection, oldTabs
+  const outsideAccount = (account, target) => admin(['checkpoints', 'scheduled_entries', 'workbook_entries',
+    'statement_close_provenance', 'csv_period_batches'].map(table =>
+    `SELECT row_to_json(t)::text || ':' || t.xmin::text FROM public.${table} t WHERE account <> '${account}' ORDER BY 1;`
+  ).join('\n'), target)
   for (const [index, target] of profileDatabases.entries()) {
     const run = sql => admin(sql, target)
     const year = '2041'
@@ -777,7 +784,8 @@ try {
     const memo = 'profile-memo-' + random()
     const batch = 'profile-batch-' + random()
     const ledgerIncarnation = run('SELECT gen_random_uuid();')
-    profileSecrets.push(...passwords, account, memo, batch, ledgerIncarnation)
+    profileIncarnations.push(ledgerIncarnation)
+    profileSecrets.push(...passwords, account, memo, batch)
     const signingAudience = 'profile-audience'
     const register = {firstDay: year + '-02-05', lastDay: year + '-05-15'}
     const editBounds = {firstDay: year + '-02-11', lastDay: year + '-05-14'}
@@ -790,10 +798,11 @@ try {
       ['import', importBounds.firstDay, importBounds.lastDay],
     ]
     const uri = index => db(roles[index], passwords[index], target)
+    const displayLabel = 'Fixture ' + year + ' & "<checking>"'
     const configured = {
       schemaVersion: 3, target: stageFile, database: {connectionUrl: uri(0)},
       auth: {mode: 'signed-owner', ownerSubject}, assets: {faviconUrl: icon}, features: {forecastRead: true},
-      hostedProfile: {account, ledgerIncarnation, accountId: 'test-' + year, displayLabel: 'Fixture ' + year,
+      hostedProfile: {account, ledgerIncarnation, accountId: 'test-' + year, displayLabel,
         currency: 'USD', reserveCents, register, edit: editBounds, databaseCa: certificate,
         editConnectionUrl: uri(1), forecast: {...forecastBounds, connectionUrl: uri(2)},
         statementImport: {...importBounds, connectionUrl: uri(3)},
@@ -829,30 +838,33 @@ try {
       GRANT EXECUTE ON FUNCTION public.candidate_edit_scheduled_entry(text,date,bigint,text,bigint) TO ${profileEditor};
       GRANT EXECUTE ON FUNCTION ${capability} TO ${profileForecaster};
       GRANT EXECUTE ON FUNCTION ${importCapability} TO ${profileImporter};
-      SELECT create_scheduled_entry('${account}', 'profile-edit', '${year}-03-01', 1, '${memo}', 9007199254740993);
-      SELECT create_scheduled_entry('${account}', 'before-scope', '${year}-02-04', 1, '${memo}', -105);
       SELECT create_scheduled_entry('fictional-other', 'other-${year}', '${year}-03-01', 1, '${otherMemo}', -106);
     `)
+    const outsideBefore = outsideAccount(account, target)
+    const otherTarget = profileDatabases[1 - index]
+    const otherLedgerBefore = dataSnapshot(otherTarget)
     installFixture(configured)
     await checkBoot(stageFile, identity)
     const expectedProjection = {
-      version: 1, accountId: 'test-' + year, displayLabel: 'Fixture ' + year,
+      version: 1, ledgerIncarnation, accountId: 'test-' + year, displayLabel,
       currency: 'USD', reserveCents, opening: 'approved-closes',
       register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds,
     }
     const scopeContext = encodeURIComponent(JSON.stringify(expectedProjection))
+    const {ledgerIncarnation: _, ...unboundProjection} = expectedProjection
+    const unboundContext = encodeURIComponent(JSON.stringify(unboundProjection))
     const token = () => assertion(ownerSubject, {kid, signingIssuer, signingAudience, signingKey: signingKeys.privateKey})
     const signed = (path, options = {}, proof = token()) => {
       const headers = {[header]: proof, ...(options.method ? {'X-Register-Scope': scopeContext} : {}), ...options.headers}
       if (headers['X-Register-Scope'] === undefined) delete headers['X-Register-Scope']
       return call(path, {...options, authenticated: false, headers})
     }
-    const output = (result, status) => {
+    const output = (result, status, expectedScope = expectedProjection) => {
       assert.equal(result.status, status)
       const body = JSON.parse(result.body)
-      assert.ok(!profileSecrets.some(value => result.body.includes(value) && value !== memo))
+      assert.ok(![...profileSecrets, target].some(value => result.body.includes(value) && value !== memo))
       if (body.scope) {
-        assert.deepEqual(body.scope, expectedProjection)
+        assert.deepEqual(body.scope, expectedScope)
         return body.data
       }
       return body
@@ -866,7 +878,7 @@ try {
       firstProjection = profile
     } else {
       assert.notEqual(ledgerIncarnation, firstIncarnation)
-      assert.deepEqual(profile, firstProjection)
+      assert.deepEqual(profile, {...firstProjection, ledgerIncarnation})
     }
     output(await signed('/register-state'), 503)
     await stop()
@@ -903,6 +915,47 @@ try {
       assert.equal(keyReads, beforeRotation + 1)
       output(await signed('/register-profile', {}, previous), 403)
     }
+
+    stage = 'empty scoped Chromium register ' + year
+    for (const [path, mime] of [
+      ['/', 'text/html'], ['/index', 'text/html'], ['/statement-import', 'text/html'],
+      ['/register.js', 'text/javascript'], ['/register-scope.mjs', 'text/javascript'],
+      ['/register-csv-parser.js', 'text/javascript'], ['/candidate-statement-import.js', 'text/javascript'],
+      ['/exact-usd.js', 'text/javascript'], [icon, 'image/svg+xml'],
+    ]) {
+      const response = await signed(path)
+      assert.equal(response.status, 200)
+      assert.equal(response.headers['content-type'], mime + '; charset=utf-8')
+      assert.equal(response.headers['x-content-type-options'], 'nosniff')
+      assert.ok([...profileSecrets, target, otherMemo, privateSource, privatePosting].every(value =>
+        !response.body.includes(value)))
+    }
+    for (const path of ['/', '/statement-import', '/register-scope.mjs']) {
+      assert.equal((await call(path, {authenticated: false})).status, 403)
+    }
+    assert.deepEqual(output(await signed('/register-state'), 200), {entries: [], closes: [], checks: [], needsReview: false})
+    const context = await browser.newContext({extraHTTPHeaders: {[header]: token()}})
+    const registerPage = await context.newPage()
+    assert.equal((await registerPage.goto(origin + '/')).status(), 200)
+    assert.equal(await registerPage.evaluate(() => window.isSecureContext), true)
+    await registerPage.getByRole('heading', {name: displayLabel, exact: true}).waitFor()
+    assert.deepEqual(JSON.parse(await registerPage.locator('html').getAttribute('data-public-scope')), expectedProjection)
+    assert.equal(await registerPage.locator('#default-horizon').textContent(),
+      'USD · Reserve $90,071,992,547,409.93')
+    await registerPage.getByText('No approved opening selected. No forecast shown.', {exact: true}).waitFor()
+    await registerPage.getByText('No scheduled entries in this range.', {exact: true}).waitFor()
+    await registerPage.getByText('No usable approved statement closes.', {exact: true}).waitFor()
+    assert.equal(await registerPage.locator('#opening-form').isVisible(), false)
+    assert.doesNotMatch(await registerPage.locator('body').textContent(), /Fictional sample balance|2034 forecast/)
+    assert.equal(await registerPage.locator('#forecast').textContent(), '')
+    assert.deepEqual(output(await signed(approvedCloses), 200), [])
+    pass(year + ' Chromium shows a literal scoped label and exact reserve, with an empty register and no approved opening or sample forecast')
+
+    stage = 'native scoped admission and Chromium edit ' + year
+    run(`
+      SELECT create_scheduled_entry('${account}', 'profile-edit', '${year}-03-01', 1, '${memo}', 9007199254740993);
+      SELECT create_scheduled_entry('${account}', 'before-scope', '${year}-02-04', 1, '${memo}', -105);
+    `)
     const state = output(await signed('/register-state'), 200)
     assert.deepEqual(state, {
       entries: [{id: 'profile-edit', date: year + '-03-01', position: '1', description: memo, delta: '9007199254740993'}],
@@ -914,7 +967,7 @@ try {
     const writeEdit = data => ({method: 'PUT', headers: {Origin: origin, 'Content-Type': 'application/json'},
       data: JSON.stringify(data)})
     const edit = {id: 'profile-edit', date: year + '-03-02', position: '2', description: memo, delta: '-9007199254740997'}
-    for (const context of [undefined, 'previous-profile', [scopeContext, scopeContext]]) {
+    for (const context of [undefined, unboundContext, [scopeContext, scopeContext]]) {
       const attempt = writeEdit(edit)
       output(await signed('/scheduled', {...attempt, headers: {...attempt.headers, 'X-Register-Scope': context}}), 409)
     }
@@ -923,7 +976,18 @@ try {
     output(await signed('/scheduled', writeEdit({...edit, id: 'other-' + year})), 503)
     output(await signed('/scheduled', writeEdit({...edit, id: 'before-scope'})), 503)
     output(await signed('/scheduled', {...writeEdit(edit), headers: {...writeEdit(edit).headers, Origin: signingIssuer}}), 403)
-    assert.deepEqual(output(await signed('/scheduled', writeEdit(edit)), 200), {saved: true})
+    await registerPage.reload()
+    await registerPage.getByRole('button', {name: 'Edit ' + memo}).click()
+    await registerPage.locator('#entry input[name=date]').fill(edit.date)
+    await registerPage.locator('#entry input[name=position]').fill(edit.position)
+    await registerPage.locator('#entry input[name=amount]').fill('-90071992547409.97')
+    const savedEdit = registerPage.waitForResponse(response => response.url().endsWith('/scheduled') &&
+      response.request().method() === 'PUT')
+    await registerPage.locator('#save').click()
+    const editReceipt = await savedEdit
+    assert.equal(editReceipt.status(), 200)
+    assert.deepEqual(await editReceipt.json(), {scope: expectedProjection, data: {saved: true}})
+    assert.equal(await editReceipt.request().headerValue('x-register-scope'), scopeContext)
     assert.deepEqual(output(await signed('/scheduled'), 200), [edit])
 
     run(`UPDATE easywind_scope.capability SET last_day = '${year}-05-13' WHERE login_role = '${profileEditor}'::regrole;`)
@@ -938,6 +1002,7 @@ try {
       USING (easywind_scope.allows('register-read', account, effective));`)
     run(`UPDATE easywind_scope.capability SET last_day = '${editBounds.lastDay}' WHERE login_role = '${profileEditor}'::regrole;`)
 
+    stage = 'scoped Chromium statement refusal and fixture checkpoint ' + year
     const statement = {batch, start: importBounds.firstDay, end: importBounds.firstDay,
       opening: '90071992547409.93', closing: '90071992547409.92',
       csv: csv([`${importBounds.firstDay},${importBounds.csvLabel},${memo},-0.01`])}
@@ -948,8 +1013,40 @@ try {
     const preview = output(await signed(importPath('preview'), upload(statement)), 200)
     assert.equal(preview.calculated, '9007199254740992')
     const request = upload({...statement, preview: preview.preview})
-    output(await signed(importPath('confirm'), request), 422)
+    await registerPage.getByRole('link', {name: 'Import a statement', exact: true}).click()
+    const scopedImport = registerPage
+    await scopedImport.getByRole('heading', {name: 'Import a statement for ' + displayLabel, exact: true}).waitFor()
+    await scopedImport.getByText('Use this account label in the account column: ' + importBounds.csvLabel,
+      {exact: false}).waitFor()
+    const previewScoped = scopedImport.getByRole('button', {name: 'Preview statement'})
+    const confirmScoped = scopedImport.locator('#confirm')
+    const reviewedText = '1 row reconciles to $90,071,992,547,409.92. Nothing saved.'
+    const waitImport = text => scopedImport.waitForFunction(expected =>
+      document.querySelector('#import-status').textContent === expected, text, {timeout: 10_000})
+    for (const [name, value] of Object.entries(statement)) {
+      await scopedImport.locator('#statement [name=' + name + ']').fill(value)
+    }
+    const beforeRefusal = dataSnapshot(target)
+    await previewScoped.click()
+    await waitImport(reviewedText)
+    const noCheckpoint = scopedImport.waitForResponse(response => response.url().endsWith(importPath('confirm')))
+    await confirmScoped.click()
+    const refusedReceipt = await noCheckpoint
+    assert.equal(refusedReceipt.status(), 422)
+    const reviewedPayload = refusedReceipt.request().postData()
+    await waitImport('Statement was refused. Preview it again before confirming.')
+    assert.equal(await confirmScoped.isDisabled(), true)
+    assert.equal(dataSnapshot(target), beforeRefusal)
     assert.deepEqual(output(await signed(approvedCloses), 200), [])
+    pass(year + ' Chromium preview reconciles 9007199254740992 cents; native confirm returns 422 with no prior-day checkpoint and no mutations')
+    for (const action of ['preview', 'confirm']) {
+      const attempt = action === 'preview' ? upload(statement) : request
+      for (const context of [undefined, unboundContext, [scopeContext, scopeContext]]) {
+        output(await signed(importPath(action), {...attempt, headers: {...attempt.headers, 'X-Register-Scope': context}}), 409)
+      }
+      output(await signed(importPath(action), {...attempt, headers: {...attempt.headers, Origin: signingIssuer}}), 403)
+    }
+    assert.equal(dataSnapshot(target), beforeRefusal)
     run(`
       SELECT create_scheduled_entry('${account}', 'prior-history', '${year}-01-15', 1, 'Synthetic old check', -101);
       SELECT record_check_intent('${account}', 'prior-history', '${year}-01-16');
@@ -957,16 +1054,23 @@ try {
         VALUES ('${privateSource}', 'profile-history', ${index + 8}, '${account}', '${year}-01-17', '${privatePosting}', -101);
       SELECT record_check_observation('${account}', '${privateSource}', 'profile-history', ${index + 8});
       SELECT confirm_check_match('${account}', '${privateSource}', 'profile-history', ${index + 8}, 'prior-history');
-      INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740993);
+      INSERT INTO checkpoints (account, through_day, balance) VALUES ('${account}', '${year}-02-09', 9007199254740994);
     `)
+    const wrongOpening = dataSnapshot(target)
+    output(await signed(importPath('confirm'), request), 422)
+    assert.equal(dataSnapshot(target), wrongOpening)
+    run(`UPDATE checkpoints SET balance = 9007199254740993
+      WHERE account = '${account}' AND through_day = '${year}-02-09';`)
     stage = 'ledger binding refusal through the packaged TLS entry'
     const beforeRefusals = profileDatabases.map(dataSnapshot)
     const deniedEdit = writeEdit({...edit, delta: '42'})
-    const checkBindingRefusal = async () => {
-      output(await signed('/register-state'), 503)
-      output(await signed(approvedCloses), 503)
-      output(await signed('/scheduled', deniedEdit), 503)
-      output(await signed(importPath('confirm'), request), 503)
+    const checkBindingRefusal = async (projection = expectedProjection) => {
+      const exactWrite = attempt => ({...attempt, headers: {...attempt.headers,
+        'X-Register-Scope': encodeURIComponent(JSON.stringify(projection))}})
+      output(await signed('/register-state'), 503, projection)
+      output(await signed(approvedCloses), 503, projection)
+      output(await signed('/scheduled', exactWrite(deniedEdit)), 503, projection)
+      output(await signed(importPath('confirm'), exactWrite(request)), 503, projection)
       assert.deepEqual(profileDatabases.map(dataSnapshot), beforeRefusals)
     }
     run(`DELETE FROM easywind_scope.ledger_binding WHERE account = '${account}';`)
@@ -974,17 +1078,18 @@ try {
     run(`INSERT INTO easywind_scope.ledger_binding (account, incarnation, database_oid)
       SELECT '${account}', '${ledgerIncarnation}', oid FROM pg_database WHERE datname = current_database();`)
     await stop()
-    installFixture({...configured, hostedProfile: {...configured.hostedProfile,
-      ledgerIncarnation: index === 0 ? run('SELECT gen_random_uuid();') : firstIncarnation}})
+    const wrongIncarnation = index === 0 ? run('SELECT gen_random_uuid();') : firstIncarnation
+    installFixture({...configured, hostedProfile: {...configured.hostedProfile, ledgerIncarnation: wrongIncarnation}})
     await checkBoot(stageFile, identity)
-    assert.deepEqual(output(await signed('/register-profile'), 200), expectedProjection)
-    await checkBindingRefusal()
+    const wrongProjection = {...expectedProjection, ledgerIncarnation: wrongIncarnation}
+    assert.deepEqual(output(await signed('/register-profile'), 200), wrongProjection)
+    await checkBindingRefusal(wrongProjection)
     await stop()
     installFixture(configured)
     await checkBoot(stageFile, identity)
     pass(index === 0
       ? 'Missing schema, missing DBA row and a wrong UUID fail closed. Scoped reads and both writes verify the binding in the database'
-      : 'Two distinct PostgreSQL databases and private accounts have identical public scope. Reusing the first UUID on the second denies reads, edits and confirms with both row/xmin snapshots unchanged')
+      : 'Two private databases and accounts have identical visible details. Reusing the first UUID on the second denies reads, edits and confirms with both row/xmin snapshots unchanged')
 
     stage = 'ledger registry permissions of the restricted TLS login'
     const restricted = new pg.Client({connectionString: uri(1), ssl: {ca: certificate, rejectUnauthorized: true}})
@@ -1005,14 +1110,116 @@ try {
     }
     pass('Disjoint database grants, TLS verified, runtime registry enumeration, creation, rotation and deletion denied')
 
-    stage = 'valid bound statement confirmation'
-    const [accepted, replayed] = await Promise.all([signed(importPath('confirm'), request), signed(importPath('confirm'), request)])
-    assert.deepEqual([accepted, replayed].map(result => output(result, 200).result).sort(), ['accepted', 'replayed'])
+    if (oldTabs) {
+      stage = 'stale Chromium writes after private ledger switch'
+      const changed = 'Account scope changed. Reload this page and check what was saved before trying again.'
+      const beforeStaleWrites = profileDatabases.map(dataSnapshot)
+      const oldEdit = oldTabs.editPage.waitForResponse(response =>
+        response.url() === origin + '/scheduled' && response.request().method() === 'PUT')
+      await oldTabs.editPage.locator('#save').click()
+      const editRefusal = await oldEdit
+      assert.equal(editRefusal.status(), 409)
+      assert.equal(await editRefusal.request().headerValue('x-register-scope'), oldTabs.scopeContext)
+      assert.equal(editRefusal.request().postDataJSON().id, edit.id)
+      assert.equal(editRefusal.request().postDataJSON().delta, '-107')
+      assert.deepEqual((await editRefusal.json()).scope, expectedProjection)
+      await oldTabs.editPage.getByText(changed, {exact: true}).waitFor()
+      assert.equal(await oldTabs.editPage.locator('#save').isDisabled(), true)
+
+      const oldConfirm = oldTabs.importPage.waitForResponse(response => response.url() === origin + importPath('confirm'))
+      await oldTabs.confirm.click()
+      const confirmRefusal = await oldConfirm
+      assert.equal(confirmRefusal.status(), 409)
+      assert.equal(await confirmRefusal.request().headerValue('x-register-scope'), oldTabs.scopeContext)
+      assert.equal(confirmRefusal.request().postData(), oldTabs.payload)
+      assert.deepEqual((await confirmRefusal.json()).scope, expectedProjection)
+      await oldTabs.waitImport(changed)
+      assert.equal(await oldTabs.confirm.isDisabled(), true)
+      assert.equal(await oldTabs.preview.isDisabled(), true)
+      assert.deepEqual(profileDatabases.map(dataSnapshot), beforeStaleWrites)
+      await oldTabs.context.close()
+      pass('Same owner, host and visible projection across two private databases and accounts. Old Chromium edit and exact pending confirm both return 409, disable writes and ask for reload and recheck. Both ledger row and xmin snapshots are unchanged')
+    }
+
+    await previewScoped.click()
+    await waitImport(reviewedText)
+
+    stage = 'exact concurrent scoped confirmation and lost acknowledgement ' + year
+    const confirmationURL = origin + importPath('confirm')
+    let confirmation
+    await scopedImport.route(confirmationURL, async route => {
+      try {
+        const data = route.request().postData()
+        const headers = await route.request().allHeaders()
+        confirmation = {data, scope: headers['x-register-scope'], results: await Promise.all(
+          [1, 2].map(() => call(importPath('confirm'), {method: 'POST', data, authenticated: false,
+            headers: {[header]: headers[header], Origin: headers.origin, 'Content-Type': headers['content-type'],
+              'X-Register-Scope': headers['x-register-scope']}})))}
+      } finally {
+        // Drop the acknowledgement only after both native requests finish.
+        await route.abort()
+      }
+    }, {times: 1})
+    await confirmScoped.click()
+    await waitImport('Statement import could not be confirmed. Retry the same statement.')
+    assert.equal(confirmation.data, reviewedPayload)
+    assert.equal(confirmation.scope, scopeContext)
+    assert.deepEqual(confirmation.results.map(result => output(result, 200).result).sort(), ['accepted', 'replayed'])
+    assert.equal(await confirmScoped.textContent(), 'Retry same statement import')
+    assert.equal(await previewScoped.isDisabled(), true)
+    assert.equal(await scopedImport.locator('#statement [name=csv]').evaluate(field => field.readOnly), true)
     const closes = output(await signed(approvedCloses), 200)
     assert.deepEqual(closes, [{date: statement.end, balance: '9007199254740992'}])
+    const afterSave = dataSnapshot(target)
+    const altered = {...statement, closing: '90071992547409.91', csv: statement.csv.replace('-0.01', '-0.02')}
+    const alteredPreview = output(await signed(importPath('preview'), upload(altered)), 200)
+    output(await signed(importPath('confirm'), upload({...altered, preview: alteredPreview.preview})), 409)
+    assert.equal(dataSnapshot(target), afterSave)
+
+    stage = 'restart and scoped UI retry ' + year
+    await stop()
+    await checkBoot(stageFile, identity)
+    if (index === 0) {
+      const editPage = await context.newPage()
+      assert.equal((await editPage.goto(origin + '/')).status(), 200)
+      await editPage.getByRole('button', {name: 'Edit ' + memo}).click()
+      await editPage.locator('#entry input[name=amount]').fill('-1.07')
+      oldTabs = {context, editPage, importPage: scopedImport, confirm: confirmScoped, preview: previewScoped,
+        waitImport, payload: confirmation.data, scopeContext}
+    } else {
+      const retryResponse = scopedImport.waitForResponse(response => response.url() === confirmationURL)
+      await confirmScoped.click()
+      const receipt = await retryResponse
+      assert.equal(receipt.status(), 200)
+      assert.equal(receipt.request().postData(), confirmation.data)
+      assert.equal(await receipt.request().headerValue('x-register-scope'), scopeContext)
+      await waitImport('This statement was already saved.')
+      pass(year + ' Chromium reuses the exact pending confirmation after restart and displays the native replay receipt')
+    }
+    assert.equal(dataSnapshot(target), afterSave)
+    assert.equal(outsideAccount(account, target), outsideBefore)
+    assert.equal(dataSnapshot(otherTarget), otherLedgerBefore)
+    pass(year + ' fresh Chromium edit and import stay on their authorized ledger. Concurrent exact confirms accept and replay once, changed confirmation is refused, and other account and database rows stay untouched')
+
+    stage = 'persisted scoped Chromium forecast ' + year
     const end = year + '-03-10'
     const range = output(await signed(ranged(end, statement.end)), 200)
     assert.deepEqual(range, {entries: [edit], closes, checks: [], needsReview: false, range: {statement: statement.end, end}})
+    const forecastPage = await context.newPage()
+    assert.equal((await forecastPage.goto(origin + '/')).status(), 200)
+    await forecastPage.getByRole('button', {name: 'Edit ' + memo}).waitFor()
+    await forecastPage.getByRole('combobox', {name: 'Saved statement close'}).selectOption(statement.end)
+    await forecastPage.getByLabel('Forecast end date').fill(end)
+    await forecastPage.getByRole('button', {name: 'Apply date range'}).click()
+    await forecastPage.getByText('Ending -$0.05 · Low -$0.05 · Overdraft', {exact: true}).waitFor()
+    assert.match(await forecastPage.locator('#opening-status').textContent(),
+      /Opening \$90,071,992,547,409\.92/)
+    assert.equal(await forecastPage.getByRole('button', {name: /^Edit /}).count(), 0)
+    assert.ok([otherMemo, privatePosting, privateSource, ...profileSecrets.filter(value => value !== memo)]
+      .every(value => !JSON.stringify(range).includes(value)))
+    await forecastPage.close()
+    if (index === 1) await context.close()
+    pass(year + ' restarted Chromium shows the saved 9007199254740992-cent close and exact -5-cent read-only forecast after the persisted edit')
     output(await signed(ranged(year + '-04-01', statement.end)), 400)
     run(`
       INSERT INTO scheduled_entries(account,id,effective,position,description,delta)
@@ -1106,7 +1313,7 @@ try {
   const privateBytes = [privatePosting, privateSource, otherMemo, 'unrelated-credit']
   assert.ok(privateBytes.every(value => ![outstanding, matched, included].some(response => response.body.includes(value))))
   const forbiddenBytes = [readPassword, editPassword, forecastPassword, importPassword, adminPassword, identity, owner,
-    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes, ...profileSecrets]
+    secretMemo, statementMemo, first.batch, second.batch, ...privateBytes, ...profileSecrets, ...profileIncarnations]
   const dbLogs = spawnSync('docker', ['logs', container], {encoding: 'utf8', timeout: 10_000})
   assert.equal(dbLogs.status, 0)
   const logs = appOutput + dbLogs.stdout + dbLogs.stderr
@@ -1122,7 +1329,9 @@ try {
   }
   pass('Raw posting, source and unrelated-account values absent from ranged responses, canaries absent from Node/PostgreSQL logs and the artifact')
 } catch (error) {
-  process.stderr.write('FAIL ' + stage + ' (' + (error.code ?? error.name) + ')\n')
+  const location = error.stack?.match(/hosted-register\.mjs:(\d+):\d+/)?.[1]
+  process.stderr.write('FAIL ' + stage + ' (' + (error.code ?? error.name) +
+    (location ? ', test line ' + location : '') + ')\n')
   process.exitCode = 1
 } finally {
   await browser?.close()
