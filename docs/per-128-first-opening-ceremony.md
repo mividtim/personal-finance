@@ -56,7 +56,7 @@ The scheduled debit contributes only to the forecast.
    witness comparison takes place before execution.
 4. The signed owner previews the completed statement, checks the date,
    signed rows and close against the witness, then confirms. The statement
-   receipt reports `accepted`; exact retry reports `replayed`. The forecast
+   receipt reports `accepted`. An exact retry reports `replayed`. The forecast
    opens from the approved close and includes the separate scheduled debit.
    The fixture verifies that result again after restarting PostgreSQL and the
    packaged app and opening a fresh Chromium context.
