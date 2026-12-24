@@ -3,7 +3,10 @@ import {readFileSync} from 'node:fs'
 import {assets, statementImportAssets, statementImportRoutes} from '../../hosted/assets.mjs'
 import {forecastRange} from '../../local-register/candidate-forecast.mjs'
 import {createStatementImport, fixtureStatementScope} from '../../local-register/candidate-statement-import.mjs'
-import {signedRegisterOptions, withoutRehearsal, withoutWorksheet} from '../../local-register/signed-register-html.mjs'
+import {publicRegisterScope, publicScopeRequestContext, registerScopeHeader} from '../../local-register/register-scope.mjs'
+import {
+  scopedRegisterHtml, scopedStatementImportHtml, signedRegisterOptions, withoutRehearsal, withoutWorksheet,
+} from '../../local-register/signed-register-html.mjs'
 import {bundledFaviconUrls, defaultFaviconLink, renderFavicon} from '../favicon.ts'
 import {createHostedAccessKeySource} from '../auth/hosted-access-keys.mjs'
 import {withHostedAdmission} from './hosted-admission.mjs'
@@ -70,17 +73,23 @@ function statementImporter(scope, runDatabase) {
 }
 
 function configuredRegister(config) {
-  const {account, publicProfile: projection, read, edit, forecast, databaseCa, host, origin, issuer,
+  const {account, ledgerIncarnation, publicProfile, read, edit, forecast, databaseCa, host, origin, issuer,
     audience, issuerCa} = config.hostedProfile
+  const projection = publicRegisterScope({...publicProfile, ledgerIncarnation})
+  if (!projection) throw new Error('Invalid hosted register scope.')
   const {currency, register, edit: editBounds, forecast: forecastBounds, statementImport: importBounds} = projection
-  const scope = (login, capability, bounds) => Object.freeze({login, capability, databaseCa, account, currency, ...bounds})
+  const scope = (login, capability, bounds) =>
+    Object.freeze({login, capability, databaseCa, account, currency, ledgerIncarnation, ...bounds})
   const readScope = scope(read, 'register-read', register)
   const editScope = scope(edit, 'schedule', editBounds)
   const forecastScope = scope(forecast, 'forecast', {
     firstDay: forecastBounds.firstClose, lastDay: forecastBounds.lastDay, maxDays: forecastBounds.maxDays,
   })
   const importScope = importBounds && scope(config.hostedProfile.statementImport, 'import', importBounds)
+  const html = scopedRegisterHtml(packaged('local-register/register.html'), projection)
+    .replace('<title>', defaultFaviconLink + '\n<title>')
   return {
+    html: renderFavicon(html, config.assets),
     projection,
     host,
     origin,
@@ -140,9 +149,12 @@ export function createHostedRegister(config) {
 function registerHandler({html, projection, forecast, statementImport, host, origin, loadTrust,
   readDatabase, editDatabase, forecastDatabase}) {
   const availableAssets = statementImport ? [...assets, ...statementImportAssets] : [...assets]
-  const files = new Map(html ? availableAssets.map(([path, [file, type]]) => [path, [packaged(file), type]]) : [])
-  // Match the canonical field order specified by the version 1 UI projection.
-  const writeContext = projection && encodeURIComponent(JSON.stringify(projection))
+  const files = new Map(availableAssets.map(([path, [file, type]]) => [path, [packaged(file), type]]))
+  const importPage = files.get('/statement-import')
+  if (projection && importPage) importPage[0] = scopedStatementImportHtml(importPage[0], projection)
+  const writeContext = projection && publicScopeRequestContext(projection)
+  if (projection && !writeContext) throw new Error('Invalid hosted register scope.')
+  const scopeHeader = registerScopeHeader.toLowerCase()
 
   return withHostedAdmission({host, writeOrigin: origin, loadTrust}, async (req, res) => {
     const json = (code, data) => send(res, code, projection ? {scope: projection, data} : data)
@@ -154,14 +166,14 @@ function registerHandler({html, projection, forecast, statementImport, host, ori
       if (writeContext && (edit || importing)) {
         const contexts = []
         for (let index = 0; index < req.rawHeaders.length; index += 2) {
-          if (req.rawHeaders[index].toLowerCase() === 'x-register-scope') contexts.push(req.rawHeaders[index + 1])
+          if (req.rawHeaders[index].toLowerCase() === scopeHeader) contexts.push(req.rawHeaders[index + 1])
         }
         if (contexts.length !== 1 || contexts[0] !== writeContext) {
           return json(409, {error: 'Refresh the account scope before writing.'})
         }
       }
       if (req.method === 'GET') {
-        if (html && (path === '/' || path === '/index')) return send(res, 200, html, 'text/html')
+        if (path === '/' || path === '/index') return send(res, 200, html, 'text/html')
         if (projection && req.url === '/register-profile') return send(res, 200, projection)
         const file = files.get(req.url)
         if (file) return send(res, 200, ...file)

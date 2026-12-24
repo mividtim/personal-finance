@@ -105,3 +105,71 @@ tracked in PER-125 and actual account generalization in PER-126. Vercel routing 
 upstream identity admission, runtime-only secret delivery, platform cold
 start, and Neon TLS and grants require separately authorized provider
 verification.
+
+## Scoped register UI integration
+
+PER-133 adds the version 1 `PublicRegisterScope` contract in
+`local-register/register-scope.mjs`. A trusted backend passes the projection
+to `scopedRegisterHtml(template, projection)` and
+`scopedStatementImportHtml(template, projection)`. The browser checks the
+public account ID, ledger incarnation, label, USD currency, exact reserve cents, opening
+availability, and each capability’s inclusive calendar bounds. An absent or
+invalid projection leaves the page disabled. The existing version 2 fixture
+launcher still serves the explicitly marked fixture templates.
+
+The scoped endpoints return `{scope, data}`. The server supplies the scope
+from trusted configuration and the browser compares it with the page
+projection before using the response. The incarnation is the opaque
+nonsecret UUID provisioned for the database and private account. Every
+scoped database adapter checks that binding. The public projection exposes
+only the UUID and the public scope fields. Ranged register data adds
+`range: {statement, end}` and carries at most one close for the requested
+statement date. The unranged register carries an empty close list. Preview
+and confirm keep their existing payload shapes. The CSV account column
+validates against the configured label for the already selected scope.
+The backend must independently validate the input and bind the database
+account from trusted configuration.
+
+The scoped browser sends `X-Register-Scope` on statement preview, confirmation,
+and scheduled edits. Compare exactly one header to
+`publicScopeRequestContext(trustedProjection)` before processing a write.
+For a stale precondition, return HTTP 409 with the current trusted projection
+in the response envelope. The page disables its write controls and directs
+the operator to reload and check saved state.
+This header is a precondition for using the page’s scope. The signed
+admission and trusted server scope establish authorization. An uncertain
+write retains its exact payload in the current page for retry. Reloading
+starts a new review. The statement stays in page memory and a matching receipt
+is required to report success.
+
+The dedicated Chromium check serves the packaged templates and scripts over
+HTTPS with two generated synthetic scopes and inert same-origin responses.
+Run it with the output of the existing hosted build.
+
+```sh
+HOSTED_TEST_CHROMIUM=/usr/bin/chromium node tests/hosted-scope-browser.mjs \
+  "$SCRATCH/output/functions/index.func"
+```
+
+The packaged native HTTPS rehearsal also runs Chromium against the version
+3 listener and PostgreSQL 18 over TLS. For two generated private accounts
+in separate databases, the browser starts with no approved opening, edits a scheduled
+entry, previews a statement, and sees confirmation refused before the
+fixture has a matching prior-day checkpoint. Once the fixture supplies the
+checkpoint, PostgreSQL accepts the exact confirmation once and replays it
+once. After a restart the saved close and edit are visible in the forecast.
+
+The test drops acknowledgements after both confirmations reach the
+native handler. With the same binding, Chromium replays the original bytes.
+After a database and account switch with an identical visible profile,
+the obsolete edit and confirm pages both receive a 409, disable writes,
+and prompt the operator to check what was saved. Both ledgers stay unchanged
+on refusal. An independent writable copy requires the fencing and
+reprovisioning procedure in `docs/per-136-ledger-incarnation.md`. The checkpoint is
+seeded directly in the disposable fixture. The first-opening ceremony is
+tracked in PER-128.
+
+The Packaged synthetic hosted register workflow uploads the exact-head
+transcripts for the native PostgreSQL run and the packaged Chromium
+contract check. The version 2 statement import and forecast regression
+runs in the same workflow.
