@@ -21,7 +21,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: '24.22.3'
+      - name: Record build runner versions
+        run: |
+          printf 'Runner image %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          uname -srmo
+          node --version
+          npm --version
+          python3 -VV
+          python3 -c 'import zlib; print("zlib", zlib.ZLIB_RUNTIME_VERSION)'
+          openssl version
       - name: Build once from the exact head without identities or provider credentials
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -30,11 +39,17 @@ jobs:
             bash tests/install-release-config-tools.sh "$RUNNER_TEMP/release-tools"
           env -i PATH="$PATH" HOME="$RUNNER_TEMP/release-build-home" \
             node hosted/build.mjs "$RUNNER_TEMP/release-tools/sops" "$RUNNER_TEMP/.vercel/output"
-      - name: Seal the Vercel Build Output API directory
+      - name: Seal the same Vercel output twice and compare bytes
         id: seal
         run: |
+          repeat="$(mktemp -d "$RUNNER_TEMP/release-reseal.XXXXXX")"
           python3 scripts/release-artifact.py seal "$EXPECTED_HEAD" \
             "$RUNNER_TEMP/.vercel/output" "$RUNNER_TEMP/release-artifact"
+          python3 scripts/release-artifact.py seal "$EXPECTED_HEAD" \
+            "$RUNNER_TEMP/.vercel/output" "$repeat/artifact"
+          cmp "$RUNNER_TEMP/release-artifact/vercel-output.tar.gz" "$repeat/artifact/vercel-output.tar.gz"
+          cmp "$RUNNER_TEMP/release-artifact/manifest.json" "$repeat/artifact/manifest.json"
+          echo "Two seals of the same build output have identical archive bytes and manifest SHA-256 values."
           printf 'manifest_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release-artifact/manifest.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -55,7 +70,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: '24.22.3'
+      - name: Record verification runner versions
+        run: |
+          printf 'Runner image %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          uname -srmo
+          node --version
+          python3 -VV
+          python3 -c 'import zlib; print("zlib", zlib.ZLIB_RUNTIME_VERSION)'
+          openssl version
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: synthetic-hosted-output-${{ env.EXPECTED_HEAD }}

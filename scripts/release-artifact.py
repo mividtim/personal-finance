@@ -1,11 +1,12 @@
 """Seal hosted/build.mjs output and verify its handoff on a separate CI runner."""
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import posixpath
 import re
 import shutil
@@ -130,7 +131,12 @@ def seal(expected, output, artifact):
     manifest = output_metadata(output, expected)
     artifact.mkdir()
     archive = artifact / ARCHIVE
-    with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as contents:
+    # Fix both gzip header fields independently of the tar member metadata.
+    with (
+        archive.open("wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as contents,
+    ):
         paths = sorted(output.rglob("*"))
         members = [contents.gettarinfo(str(path), path.relative_to(output).as_posix()) for path in paths]
         validate_members(members)
