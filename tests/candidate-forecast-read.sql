@@ -285,3 +285,123 @@ DO $$ BEGIN
   THEN RAISE EXCEPTION 'Configured edits missed their own accounts'; END IF;
 END $$;
 \echo Verified two DBA-provisioned forecast and schedule scopes, session identity, RLS drift and old/new row enforcement.
+
+-- Preserve real effects from earlier checks without enumerating their history.
+INSERT INTO scheduled_entries (account,id,effective,position,description,delta) VALUES
+  ('synthetic-river','in-window-check','2041-01-03',1,'In-window check',-12),
+  ('synthetic-river','carried-check','2040-12-14',1,'Carried check',-23),
+  ('synthetic-river','settled-before-scope','2040-12-15',1,'Settled private detail',-31),
+  ('synthetic-river','clears-after-scope','2041-01-02',1,'Posting outside scope',-41);
+SELECT record_check_intent('synthetic-river','in-window-check','2041-01-06');
+SELECT record_check_intent('synthetic-river','carried-check','2041-01-05');
+SELECT record_check_intent('synthetic-river','settled-before-scope','2040-12-20');
+SELECT record_check_intent('synthetic-river','clears-after-scope','2041-01-07');
+INSERT INTO workbook_entries (workbook,sheet,source_row,account,effective,description,delta) VALUES
+  ('synthetic','history',2,'synthetic-river','2040-12-22','Settled private posting',-31),
+  ('synthetic','history',3,'synthetic-river','2042-03-02','Future private posting',-41);
+SELECT record_check_observation('synthetic-river','synthetic','history',2);
+SELECT record_check_observation('synthetic-river','synthetic','history',3);
+SELECT confirm_check_match('synthetic-river','synthetic','history',2,'settled-before-scope');
+SELECT confirm_check_match('synthetic-river','synthetic','history',3,'clears-after-scope');
+-- The fixture close already represents settled history.
+UPDATE checkpoints SET needs_review = false WHERE account = 'synthetic-river' AND through_day = '2041-01-01';
+
+SET SESSION AUTHORIZATION forecast_river;
+DO $$
+DECLARE r jsonb; effect numeric;
+BEGIN
+  r := public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-08');
+  SELECT sum((e->>'delta')::numeric) INTO effect FROM jsonb_array_elements(r->'checks') e;
+  IF r->'checks' IS DISTINCT FROM '[
+    {"id":"carried-check","state":"outstanding","date":"2041-01-05","delta":"-23"},
+    {"id":"in-window-check","state":"outstanding","date":"2041-01-06","delta":"-12"}
+  ]'::jsonb OR r->'scheduled' IS DISTINCT FROM '[]'::jsonb
+    OR (r->>'needsReview')::boolean IS DISTINCT FROM false
+    OR (r->>'openingBalance')::numeric + effect IS DISTINCT FROM 9007199254740958
+    OR r::text ~ 'settled-before-scope|clears-after-scope|private|2040-12|2042-03-02'
+  THEN RAISE EXCEPTION 'Forecast exposed history or changed check effects'; END IF;
+  BEGIN PERFORM check_id FROM public.check_intent;
+    RAISE EXCEPTION 'Forecast login received raw check history'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM posted_on FROM public.check_observation;
+    RAISE EXCEPTION 'Forecast login received raw posting history'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+-- A real carried-forward posting supersedes the earlier clearing estimate.
+INSERT INTO workbook_entries (workbook,sheet,source_row,account,effective,description,delta)
+  VALUES ('synthetic','history',5,'synthetic-river','2041-01-07','Carried payment posted',-23);
+SELECT record_check_observation('synthetic-river','synthetic','history',5);
+SELECT confirm_check_match('synthetic-river','synthetic','history',5,'carried-check');
+SET SESSION AUTHORIZATION forecast_river;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-06');
+  IF r->'checks' IS DISTINCT FROM '[{"id":"in-window-check","state":"outstanding","date":"2041-01-06","delta":"-12"}]'::jsonb
+  THEN RAISE EXCEPTION 'Carried estimate survived authoritative matching'; END IF;
+  r := public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-07');
+  IF r->'checks'->1 IS DISTINCT FROM '{"id":"carried-check","state":"posted","date":"2041-01-07","delta":"-23"}'::jsonb
+  THEN RAISE EXCEPTION 'Carried posting did not replace the clearing estimate'; END IF;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+INSERT INTO scheduled_entries (account,id,effective,position,description,delta)
+  VALUES ('synthetic-river','older-overdue-check','2040-12-16',1,'Older private assumption',-9);
+SELECT record_check_intent('synthetic-river','older-overdue-check','2040-12-21');
+SET SESSION AUTHORIZATION forecast_river;
+DO $$ BEGIN
+  IF public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-02')
+    -> 'needsReview' IS DISTINCT FROM 'true'::jsonb
+  THEN RAISE EXCEPTION 'Older overdue check did not set the review flag'; END IF;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+-- Resolve the overdue check, then exercise the aggregate for 401 older unmatched
+-- observations independently. They do not consume the detail budget.
+INSERT INTO workbook_entries (workbook,sheet,source_row,account,effective,description,delta)
+  VALUES ('synthetic','history',4,'synthetic-river','2040-12-24','Older overdue settled',-9);
+SELECT record_check_observation('synthetic-river','synthetic','history',4);
+SELECT confirm_check_match('synthetic-river','synthetic','history',4,'older-overdue-check');
+INSERT INTO workbook_entries (workbook,sheet,source_row,account,effective,description,delta)
+  SELECT 'synthetic','unmatched',i,'synthetic-river','2040-12-26','Unmatched private history',-7
+  FROM generate_series(2,402) i;
+INSERT INTO check_observation (workbook,sheet,source_row,account,posted_on,delta)
+  SELECT workbook,sheet,source_row,account,effective,delta FROM workbook_entries WHERE sheet='unmatched';
+UPDATE checkpoints SET needs_review = false WHERE account = 'synthetic-river' AND through_day = '2041-01-01';
+SET SESSION AUTHORIZATION forecast_river;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-02');
+  IF r->'needsReview' IS DISTINCT FROM 'true'::jsonb OR r->'checks' IS DISTINCT FROM '[]'::jsonb
+    OR r->>'openingBalance' IS DISTINCT FROM '9007199254740993'
+  THEN RAISE EXCEPTION 'Older unresolved postings were exposed or did not set the review flag'; END IF;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+BEGIN;
+INSERT INTO scheduled_entries (account,id,effective,position,description,delta)
+  SELECT 'synthetic-river','budget-' || i,'2041-01-08',i,'Budget fixture',1 FROM generate_series(1,399) i;
+SET SESSION AUTHORIZATION forecast_river;
+DO $$ BEGIN
+  BEGIN
+    PERFORM public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-08');
+    RAISE EXCEPTION 'Over 400 combined details accepted';
+  EXCEPTION WHEN program_limit_exceeded THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK;
+
+BEGIN;
+INSERT INTO scheduled_entries (account,id,effective,position,description,delta)
+  VALUES ('synthetic-river','escaped-budget','2041-01-08',1,repeat('"',140000),1);
+SET SESSION AUTHORIZATION forecast_river;
+DO $$ BEGIN
+  BEGIN
+    PERFORM public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2041-01-08');
+    RAISE EXCEPTION 'Over 256 KiB serialized response accepted';
+  EXCEPTION WHEN program_limit_exceeded THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK;
+\echo Verified historical check minimization, carried-forward exact cents, aggregate review, execute-only access, and response budgets.

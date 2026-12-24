@@ -35,6 +35,7 @@ DECLARE
   horizon_day date;
   scope jsonb;
   result jsonb;
+  over_budget boolean;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed'
   THEN RAISE EXCEPTION 'Candidate forecast scope unavailable' USING ERRCODE = '55000'; END IF;
@@ -94,7 +95,7 @@ BEGIN
     WHERE p.account = selected_account AND p.period_end = opening
       AND NOT c.needs_review AND c.balance = p.approved_balance
   ), checks AS (
-    SELECT i.check_id,
+    SELECT i.check_id, i.issued_on, o.posted_on,
       CASE WHEN o.posted_on <= opening THEN 'posted-in-close'
            WHEN o.posted_on IS NOT NULL THEN 'posted'
            WHEN i.assumed_on <= opening THEN 'assumption-needs-review'
@@ -106,25 +107,44 @@ BEGIN
     FROM public.check_intent i
     LEFT JOIN public.check_observation o ON o.account = i.account AND o.match_id = i.check_id
     WHERE i.account = selected_account AND i.issued_on <= ending
-    UNION ALL
-    SELECT NULL, 'unresolved-posting', NULL, NULL FROM public.check_observation o
-    WHERE o.account = selected_account AND o.match_id IS NULL AND o.posted_on <= ending
-  ), planned AS (
+  ), visible_checks AS MATERIALIZED (
+    -- Keep history for matching and review. A check issued before the scope
+    -- contributes detail only when it has a real effect inside the projection.
+    SELECT check_id, state, effect_day, delta FROM checks
+    WHERE effect_day IS NOT NULL
+      OR (issued_on >= first_close AND (posted_on IS NULL OR posted_on <= horizon_day))
+    LIMIT 401
+  ), planned AS MATERIALIZED (
     SELECT s.id, s.effective, s.position, s.description, s.delta FROM public.scheduled_entries s
     WHERE s.account = selected_account AND s.effective > opening AND s.effective <= ending AND NOT s.cancelled
       AND NOT EXISTS (SELECT 1 FROM checks c WHERE c.check_id = s.id)
+    LIMIT 401
+  ), budget AS (
+    -- Each LIMIT retains an overflow sentinel. Reject oversized raw fields
+    -- before building JSON, then check the escaped response itself.
+    SELECT count(*) > 400 OR coalesce(sum(raw_bytes), 0) > 262144 AS exceeded
+    FROM (
+      SELECT octet_length(check_id)::bigint AS raw_bytes FROM visible_checks
+      UNION ALL
+      SELECT octet_length(id)::bigint + octet_length(description) FROM planned
+    ) detail
   )
-  SELECT jsonb_build_object('scope',scope,'opening',to_char(opening,'YYYY-MM-DD'),'ending',to_char(ending,'YYYY-MM-DD'),
+  SELECT CASE WHEN NOT b.exceeded THEN jsonb_build_object('scope',scope,'opening',to_char(opening,'YYYY-MM-DD'),'ending',to_char(ending,'YYYY-MM-DD'),
     'openingBalance',a.approved_balance::text,
-    'needsReview',EXISTS (SELECT 1 FROM checks WHERE state IN ('unresolved-posting','assumption-needs-review')),
+    'needsReview',EXISTS (SELECT 1 FROM checks WHERE state = 'assumption-needs-review') OR EXISTS (
+      SELECT 1 FROM public.check_observation o
+      WHERE o.account = selected_account AND o.match_id IS NULL AND o.posted_on <= ending),
     'scheduled',coalesce((SELECT jsonb_agg(jsonb_build_object(
       'id',s.id,'date',to_char(s.effective,'YYYY-MM-DD'),'position',s.position::text,'description',s.description,'delta',s.delta::text
     ) ORDER BY s.effective,s.position,s.id COLLATE "C") FROM planned s),'[]'::jsonb),
     'checks',coalesce((SELECT jsonb_agg(jsonb_build_object(
       'id',c.check_id,'state',c.state,'date',to_char(c.effect_day,'YYYY-MM-DD'),'delta',c.delta::text
-    ) ORDER BY c.effect_day NULLS LAST,c.check_id COLLATE "C",c.state COLLATE "C") FROM checks c),'[]'::jsonb))
-  INTO result FROM approved a, easywind_scope.for_session('forecast') p
+    ) ORDER BY c.effect_day NULLS LAST,c.check_id COLLATE "C",c.state COLLATE "C") FROM visible_checks c),'[]'::jsonb)) END,
+    b.exceeded
+  INTO result, over_budget FROM approved a CROSS JOIN budget b CROSS JOIN easywind_scope.for_session('forecast') p
   WHERE (p.account, p.first_day, p.last_day) = (selected_account, first_close, horizon_day);
+  IF over_budget OR octet_length(result::text) > 262144
+  THEN RAISE EXCEPTION 'Candidate forecast response exceeds scope budget' USING ERRCODE = '54000'; END IF;
   IF result IS NULL THEN RAISE EXCEPTION 'Candidate forecast close unavailable' USING ERRCODE = '22023'; END IF;
   RETURN result;
 END $$;
