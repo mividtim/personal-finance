@@ -21,8 +21,9 @@ SELECT confirm_check_match('fictional-checking','fictional','posted',2,'matched'
 
 CREATE ROLE candidate_legacy NOINHERIT;
 \i :legacy_sql
-ALTER POLICY fixture_schedule ON public.scheduled_entries TO candidate_legacy
-  USING (account = 'fictional-checking' AND effective BETWEEN DATE '2034-01-01' AND DATE '2034-12-31');
+ALTER TABLE public.check_intent ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.check_observation ENABLE ROW LEVEL SECURITY;
+\ir ../db/optional/candidate-scope.sql
 
 -- Simulate a DBA whose default function grants would silently opt in a caller.
 CREATE ROLE no_forecast NOINHERIT;
@@ -44,11 +45,13 @@ END $$;
 \echo Verified named default EXECUTE refusal and atomic rollback
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM no_forecast;
 \ir ../db/optional/candidate-forecast-read.sql
-CREATE ROLE forecast_app NOINHERIT;
+CREATE ROLE forecast_app LOGIN NOINHERIT;
+INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+  VALUES ('forecast_app','forecast','fictional-checking','2033-12-31','2035-12-31');
 GRANT USAGE ON SCHEMA public TO forecast_app, no_forecast;
 GRANT EXECUTE ON FUNCTION public.candidate_forecast_snapshot(text,date,date,date,date) TO forecast_app;
 
-SET ROLE forecast_app;
+SET SESSION AUTHORIZATION forecast_app;
 BEGIN READ ONLY;
 DO $$
 DECLARE r jsonb; total numeric; q date[];
@@ -90,14 +93,14 @@ DO $$ BEGIN
   BEGIN PERFORM public.edit_scheduled_entry('fictional-checking','manual','2035-01-02',1,'No',0);
     RAISE EXCEPTION 'Edit execute allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
-RESET ROLE;
-SET ROLE no_forecast;
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION no_forecast;
 DO $$ BEGIN
   BEGIN PERFORM public.candidate_forecast_snapshot('fictional-checking','2033-12-31','2035-12-31',NULL,NULL);
     RAISE EXCEPTION 'Public function execution allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
-RESET ROLE;
-SET ROLE candidate_legacy;
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION candidate_legacy;
 DO $$ BEGIN
   IF EXISTS (SELECT FROM public.read_scheduled_entries('fictional-checking') WHERE effective >= DATE '2035-01-01')
     OR EXISTS (SELECT FROM public.read_check_cutoff('fictional-checking','2034-12-31','2035-01-05'))
@@ -105,11 +108,11 @@ DO $$ BEGIN
   BEGIN PERFORM public.candidate_forecast_snapshot('fictional-checking','2033-12-31','2035-12-31',NULL,NULL);
     RAISE EXCEPTION 'Legacy role silently opted in'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
-RESET ROLE;
+RESET SESSION AUTHORIZATION;
 
 BEGIN;
 DROP POLICY candidate_forecast_read ON public.scheduled_entries;
-SET ROLE forecast_app;
+SET SESSION AUTHORIZATION forecast_app;
 DO $$ BEGIN
   BEGIN PERFORM public.candidate_forecast_snapshot('fictional-checking','2033-12-31','2035-12-31',NULL,NULL);
     RAISE EXCEPTION 'RLS drift returned misleading result'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
@@ -117,11 +120,168 @@ END $$;
 ROLLBACK;
 
 UPDATE public.checkpoints SET needs_review = true WHERE account = 'fictional-checking' AND through_day = '2034-12-31';
-SET ROLE forecast_app;
+SET SESSION AUTHORIZATION forecast_app;
 DO $$ BEGIN
   IF public.candidate_forecast_snapshot('fictional-checking','2033-12-31','2035-12-31',NULL,NULL)->'closes'
     IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'Invalidated close visible'; END IF;
   BEGIN PERFORM public.candidate_forecast_snapshot('fictional-checking','2033-12-31','2035-12-31','2034-12-31','2035-01-05');
     RAISE EXCEPTION 'Invalidated close accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
 END $$;
+RESET SESSION AUTHORIZATION;
+
+-- Separate DBA-provisioned windows exercise real login identity and account boundaries.
+\ir ../db/optional/candidate-schedule-edit.sql
+CREATE ROLE forecast_river LOGIN NOINHERIT;
+CREATE ROLE forecast_harbor LOGIN NOINHERIT;
+CREATE ROLE schedule_river LOGIN NOINHERIT;
+CREATE ROLE schedule_harbor LOGIN NOINHERIT;
+CREATE ROLE scope_absent LOGIN NOINHERIT;
+INSERT INTO accounts VALUES ('synthetic-river','USD'), ('synthetic-harbor','USD'), ('synthetic-euro','EUR');
+INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day) VALUES
+  ('forecast_river','forecast','synthetic-river','2041-01-01','2042-03-01'),
+  ('forecast_harbor','forecast','synthetic-harbor','2052-01-01','2053-03-01'),
+  ('schedule_river','schedule','synthetic-river','2041-02-01','2041-02-28'),
+  ('schedule_harbor','schedule','synthetic-harbor','2052-03-01','2052-03-31');
+
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+      VALUES ('scope_absent','forecast','synthetic-euro','2041-01-01','2042-03-01');
+    RAISE EXCEPTION 'Non-USD account provisioned';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+      VALUES ('scope_absent','forecast','missing','2041-01-01','2042-03-01');
+    RAISE EXCEPTION 'Missing account provisioned';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO easywind_scope.capability (login_role, capability, account, first_day, last_day)
+      VALUES ('scope_absent','schedule','synthetic-river','-infinity','infinity');
+    RAISE EXCEPTION 'Nonfinite scope provisioned';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+
+INSERT INTO checkpoints (account, through_day, balance)
+SELECT 'synthetic-river', DATE '2041-01-01' + i, 9007199254740993 FROM generate_series(0,24) i
+UNION ALL SELECT 'synthetic-harbor', DATE '2052-01-01', 700;
+INSERT INTO statement_close_provenance (account,period_start,period_end,source,source_object,approved_balance)
+SELECT account,through_day,through_day,'test',through_day::text,balance FROM checkpoints
+WHERE account IN ('synthetic-river','synthetic-harbor');
+INSERT INTO scheduled_entries (account,id,effective,position,description,delta) VALUES
+  ('synthetic-river','inside','2041-02-01',1,'River inside',-3),
+  ('synthetic-river','outside','2041-01-20',1,'River outside schedule window',-5),
+  ('synthetic-harbor','inside','2052-03-01',1,'Harbor inside',-7),
+  ('synthetic-harbor','harbor-only','2052-03-03',1,'Harbor only',-11);
+
+GRANT USAGE ON SCHEMA public TO forecast_river, forecast_harbor, schedule_river, schedule_harbor, scope_absent;
+GRANT EXECUTE ON FUNCTION public.candidate_forecast_snapshot(text,date,date,date,date)
+  TO forecast_river, forecast_harbor, scope_absent;
+GRANT EXECUTE ON FUNCTION public.candidate_edit_scheduled_entry(text,date,bigint,text,bigint)
+  TO schedule_river, schedule_harbor, scope_absent;
+GRANT forecast_river TO scope_absent;
+
+SET SESSION AUTHORIZATION scope_absent;
+SET ROLE forecast_river;
+DO $$ BEGIN
+  BEGIN PERFORM public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01',NULL,NULL);
+    RAISE EXCEPTION 'SET ROLE supplied a scope'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+  BEGIN UPDATE easywind_scope.capability SET first_day = '2040-01-01';
+    RAISE EXCEPTION 'Caller changed scope'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
 RESET ROLE;
+RESET SESSION AUTHORIZATION;
+
+SET SESSION AUTHORIZATION forecast_river;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01',NULL,NULL);
+  IF jsonb_array_length(r->'closes') <> 24 OR r->'closes'->23->>'date' <> '2041-01-02'
+  THEN RAISE EXCEPTION 'Expected newest 24 of 25 approved closes'; END IF;
+  r := public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2042-01-02');
+  IF r->>'openingBalance' <> '9007199254740993' OR jsonb_array_length(r->'scheduled') <> 2
+  THEN RAISE EXCEPTION 'Wrong account or exact cents in 366-day forecast'; END IF;
+  BEGIN PERFORM public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01','2041-01-01','2042-01-03');
+    RAISE EXCEPTION '367-day forecast accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN PERFORM public.candidate_forecast_snapshot('synthetic-harbor','2052-01-01','2053-03-01',NULL,NULL);
+    RAISE EXCEPTION 'Other configured account accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN PERFORM public.candidate_edit_scheduled_entry('inside','2041-02-02',1,'Wrong role',0);
+    RAISE EXCEPTION 'Forecast login edited schedule'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+SET SESSION AUTHORIZATION forecast_harbor;
+DO $$ BEGIN
+  IF public.candidate_forecast_snapshot('synthetic-harbor','2052-01-01','2053-03-01','2052-01-01','2052-03-02')
+    ->'scheduled'->0->>'delta' IS DISTINCT FROM '-7'
+  THEN RAISE EXCEPTION 'Second login did not use its account and dates'; END IF;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+BEGIN;
+ALTER TABLE public.scheduled_entries DISABLE ROW LEVEL SECURITY;
+SET SESSION AUTHORIZATION forecast_river;
+DO $$ BEGIN
+  BEGIN PERFORM public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01',NULL,NULL);
+    RAISE EXCEPTION 'Disabled forecast RLS accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION schedule_river;
+DO $$ BEGIN
+  BEGIN PERFORM public.candidate_edit_scheduled_entry('inside','2041-02-02',1,'Disabled RLS',0);
+    RAISE EXCEPTION 'Disabled schedule RLS accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK;
+
+BEGIN;
+ALTER POLICY candidate_forecast_read ON public.scheduled_entries USING (true);
+SET SESSION AUTHORIZATION forecast_river;
+DO $$ BEGIN
+  BEGIN PERFORM public.candidate_forecast_snapshot('synthetic-river','2041-01-01','2042-03-01',NULL,NULL);
+    RAISE EXCEPTION 'Changed forecast policy accepted'; EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK;
+
+-- A positive precheck still reaches a database WITH CHECK on the final row.
+CREATE FUNCTION public.test_scope_schedule_rewrite() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.description = 'Synthetic RLS test' THEN NEW.effective := DATE '2041-03-01'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER scope_schedule_rewrite BEFORE UPDATE ON public.scheduled_entries
+  FOR EACH ROW EXECUTE FUNCTION public.test_scope_schedule_rewrite();
+
+SET SESSION AUTHORIZATION schedule_river;
+DO $$ BEGIN
+  BEGIN PERFORM public.candidate_edit_scheduled_entry('outside','2041-02-02',1,'Outside source',0);
+    RAISE EXCEPTION 'Out-of-window old row accepted'; EXCEPTION WHEN no_data_found THEN NULL; END;
+  BEGIN PERFORM public.candidate_edit_scheduled_entry('harbor-only','2041-02-02',1,'Other account',0);
+    RAISE EXCEPTION 'Other account edit accepted'; EXCEPTION WHEN no_data_found THEN NULL; END;
+  BEGIN PERFORM public.candidate_edit_scheduled_entry('inside','2041-03-01',1,'Outside target',0);
+    RAISE EXCEPTION 'Out-of-window requested date accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN PERFORM public.candidate_edit_scheduled_entry('inside','2041-02-02',1,'Synthetic RLS test',0);
+    RAISE EXCEPTION 'Out-of-window final row accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN UPDATE public.scheduled_entries SET delta = 0;
+    RAISE EXCEPTION 'Schedule login obtained raw write'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+DO $$ BEGIN
+  IF (SELECT array_agg(delta ORDER BY account,id) FROM scheduled_entries
+    WHERE account IN ('synthetic-river','synthetic-harbor')) IS DISTINCT FROM ARRAY[-11,-7,-3,-5]::bigint[]
+  THEN RAISE EXCEPTION 'Denied edits changed scheduled data'; END IF;
+END $$;
+SET SESSION AUTHORIZATION schedule_river;
+SELECT public.candidate_edit_scheduled_entry('inside','2041-02-28',1,'River updated',-4);
+RESET SESSION AUTHORIZATION;
+SET SESSION AUTHORIZATION schedule_harbor;
+SELECT public.candidate_edit_scheduled_entry('inside','2052-03-31',1,'Harbor updated',-8);
+RESET SESSION AUTHORIZATION;
+DO $$ BEGIN
+  IF (SELECT array_agg(effective ORDER BY account) FROM scheduled_entries
+    WHERE account IN ('synthetic-river','synthetic-harbor') AND id = 'inside')
+    IS DISTINCT FROM ARRAY[DATE '2052-03-31',DATE '2041-02-28']
+  THEN RAISE EXCEPTION 'Configured edits missed their own accounts'; END IF;
+END $$;
+\echo Verified two DBA-provisioned forecast and schedule scopes, session identity, RLS drift and old/new row enforcement.
